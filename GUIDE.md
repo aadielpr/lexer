@@ -172,7 +172,9 @@ That `\0` is the **null terminator**. Every C string function — `strlen`, `str
 
 In our lexer, when we extract a word like `"let"` from the source code, we must copy exactly those 3 characters plus a `\0` byte. That's why you'll see patterns like `malloc(len + 1)` — the `+ 1` is for the null terminator.
 
-## Setting Up the Project
+---
+
+## Recipe: Setting Up the Project
 
 Enough theory. Let's create the project structure:
 
@@ -190,9 +192,11 @@ compiler/
     └── (test files will go here)
 ```
 
-We'll create each file as we need it. For now, let's start with the build script and the entry point.
+We'll create each file as we need it. For now, we only need `build.sh` and `main.c`.
 
-**`build.sh`:**
+### Step 1: Create `build.sh`
+
+This script compiles our compiler. Create it in the project root:
 
 ```bash
 #!/bin/bash
@@ -206,7 +210,23 @@ What's happening here:
 - The `-o lotus` flag names the output binary `lotus`.
 - We list all our `.c` files so GCC compiles and links them together.
 
-**`main.c` — our starting point:**
+Make it executable (only needed once):
+
+```bash
+chmod +x build.sh
+```
+
+**Note for this phase:** We haven't created `lexer.c`, `parser.c`, or `codegen.c` yet. For now, change the build line to only compile what exists. We'll update it as we add files.
+
+```bash
+#!/bin/bash
+set -e
+gcc -Wall -Wextra -o lotus main.c
+```
+
+### Step 2: Create `main.c`
+
+This is the entry point of our compiler. It reads a command-line argument (the source file to compile) and prints a confirmation message.
 
 ```c
 #include <stdio.h>
@@ -222,23 +242,50 @@ int main(int argc, char **argv) {
 }
 ```
 
-Let's break down every line:
+Let's unpack every line:
 
 - `#include <stdio.h>` — tells the preprocessor to bring in the standard I/O header. This gives us `printf` and `fprintf`.
 - `int main(int argc, char **argv)` — the entry point of every C program. `argc` is the argument count. `argv` is an array of strings — each string is one command-line argument. `char **argv` means "pointer to pointer to char," which is C's way of representing an array of strings.
 - `fprintf(stderr, ...)` — prints to the **error stream** (stderr) instead of the normal output stream (stdout). Why does this matter? If someone pipes our compiler's output to another program with `./lotus file.lotus | some-program`, error messages still show up on the user's terminal instead of getting piped. It's a convention that all serious compilers follow.
 - `return 1` — returns a non-zero exit code, which signals to the shell that something went wrong. Successful programs return 0. This convention lets you chain commands: `./lotus file.lotus && ./output` — the second command only runs if the first succeeds.
 
-**Test it:**
+### Step 3: Test It
 
 ```bash
-chmod +x build.sh    # Make the build script executable (only needed once)
 ./build.sh           # Compile our (so far minimal) compiler
 ./lotus test.lotus   # Run it
 # Output: Compiling: test.lotus
 ```
 
 Right now, our compiler doesn't actually compile anything. But we have the skeleton in place — a program that reads command-line arguments and runs without crashing. This is our foundation. Every skyscraper starts with a hole in the ground.
+
+---
+
+## Complete Files for Phase 0
+
+### `build.sh`
+
+```bash
+#!/bin/bash
+set -e
+gcc -Wall -Wextra -o lotus main.c
+```
+
+### `main.c`
+
+```c
+#include <stdio.h>
+
+int main(int argc, char **argv) {
+    if (argc != 2) {
+        fprintf(stderr, "Usage: lotus <source-file>\n");
+        return 1;
+    }
+
+    printf("Compiling: %s\n", argv[1]);
+    return 0;
+}
+```
 
 ---
 
@@ -274,7 +321,13 @@ Before writing code, let's define what tokens Lotus has:
 
 Notice that some operators are **two characters**: `==` (equals), `!=` (not equals), `<=` (less than or equal), `>=` (greater than or equal). Our lexer needs to handle these by looking ahead one character. If the current character is `=`, we peek at the next one — if it's also `=`, we produce `TOK_EQ`; otherwise, we produce `TOK_ASSIGN`.
 
-## Creating the Header File
+---
+
+## Recipe: Building the Lexer
+
+We'll build the lexer in steps, adding one concept at a time. By the end, you'll have a complete tokenizer that converts raw source text into a structured array of tokens.
+
+### Step 1: Define the Token Types in `lexer.h`
 
 In C, we split code into **header files** (`.h`) and **implementation files** (`.c`). Header files declare what exists — types, function signatures, constants. Implementation files provide the actual code. Other files `#include` the header to use those types and functions.
 
@@ -352,7 +405,7 @@ Token expect(TokenList *tl, TokenType type);  // Consume token, error if wrong t
 #endif
 ```
 
-Let's unpack the key C concepts here:
+Key C concepts here:
 
 - **`#ifndef LEXER_H` / `#define LEXER_H` / `#endif`** — These are **include guards**. If two different `.c` files both `#include "lexer.h"`, the compiler would see the declarations twice, which causes errors. The include guard ensures the declarations are processed exactly once, no matter how many times the file is included.
 
@@ -362,17 +415,485 @@ Let's unpack the key C concepts here:
 
 - **`char *text`** — A pointer to characters. This is C's way of representing a string — the address of the first character in memory.
 
-## Why We Tokenize Everything Upfront
-
-You might notice that our `TokenList` structure holds **all tokens at once** rather than producing them one at a time. This is a deliberate design choice. Some lexers produce tokens one by one (streaming), but that creates a problem: the parser sometimes needs to **peek ahead** — look at the next token without consuming it. For example, when the parser sees an identifier like `x`, it needs to check if the next token is `(` to determine whether this is a function call `x()` or just a variable reference `x`.
+**Why we tokenize everything upfront:** You might notice that our `TokenList` structure holds **all tokens at once** rather than producing them one at a time. This is a deliberate design choice. Some lexers produce tokens one by one (streaming), but that creates a problem: the parser sometimes needs to **peek ahead** — look at the next token without consuming it. For example, when the parser sees an identifier like `x`, it needs to check if the next token is `(` to determine whether this is a function call `x()` or just a variable reference `x`.
 
 With a streaming lexer, implementing "peek" requires saving and restoring lexer state, which is error-prone. With our approach — tokenize everything upfront into an array — peeking is trivial: just look at `tokens[pos + 1]`. The parser can freely look ahead multiple tokens without any complexity.
 
 This is a common compiler design pattern called **batch tokenization** (as opposed to **on-demand tokenization**). It uses more memory but makes the parser dramatically simpler. For a language like Lotus, where source files are small, the memory trade-off is well worth it.
 
-## Creating the Implementation
+### Step 2: Create the Internal Character Scanner
 
-Now create `lexer.c`. This is the longest file in our compiler. Here's the **complete file** so you can see how everything fits together. Below, we'll walk through it piece by piece.
+Now create `lexer.c`. We start with the includes and an internal struct that tracks our position in the source code. This struct is `static` (file-private) — only `lexer.c` uses it. The outside world only sees the `TokenList` type.
+
+Add to `lexer.c`:
+
+```c
+#include "lexer.h"
+#include <stdlib.h>
+#include <string.h>
+#include <ctype.h>
+#include <stdio.h>
+
+typedef struct {
+    char *source;   // The full source code string
+    int pos;        // Current position in the source (index into source[])
+    int line;        // Current line number (for error messages)
+    char ch;        // The current character we're looking at
+} CharLexer;
+```
+
+`source` is the raw source code. `pos` is how far we've read. `line` tracks which line we're on so we can report errors like "unexpected character on line 12." `ch` is the character at our current position.
+
+Next, add the `advance` function. It reads the next character from the source:
+
+```c
+static void advance(CharLexer *cl) {
+    if (cl->pos >= (int)strlen(cl->source)) {
+        cl->ch = '\0';   // End of file — set to null character
+        return;
+    }
+    cl->ch = cl->source[cl->pos];
+    cl->pos++;
+    if (cl->ch == '\n') {
+        cl->line++;       // Track line numbers for error reporting
+    }
+}
+```
+
+The `static` keyword means this function is private to `lexer.c`. No other file can call it. This is C's version of encapsulation — like `private` methods in other languages.
+
+Notice how `advance` sets `cl->ch` to `'\0'` when we reach the end. This is a common C pattern: the null character serves as a sentinel value marking "we're done."
+
+Add `skip_whitespace`:
+
+```c
+static void skip_whitespace(CharLexer *cl) {
+    while (cl->ch == ' ' || cl->ch == '\t' || cl->ch == '\n' || cl->ch == '\r') {
+        advance(cl);
+    }
+}
+```
+
+This loops, consuming spaces, tabs, newlines, and carriage returns until it hits a real character.
+
+### Step 3: Add Helper Functions
+
+We need a way to create tokens and check if a word is a keyword.
+
+Add to `lexer.c`:
+
+```c
+static Token make_token(TokenType type, char *text, int line) {
+    Token tok;
+    tok.type = type;
+    tok.text = text;
+    tok.line = line;
+    return tok;
+}
+
+static int is_keyword(char *text) {
+    return strcmp(text, "fn") == 0 ||
+           strcmp(text, "let") == 0 ||
+           strcmp(text, "if") == 0 ||
+           strcmp(text, "else") == 0 ||
+           strcmp(text, "while") == 0 ||
+           strcmp(text, "return") == 0 ||
+           strcmp(text, "print") == 0;
+}
+
+static TokenType keyword_type(char *text) {
+    if (strcmp(text, "fn") == 0) return TOK_FN;
+    if (strcmp(text, "let") == 0) return TOK_LET;
+    if (strcmp(text, "if") == 0) return TOK_IF;
+    if (strcmp(text, "else") == 0) return TOK_ELSE;
+    if (strcmp(text, "while") == 0) return TOK_WHILE;
+    if (strcmp(text, "return") == 0) return TOK_RETURN;
+    if (strcmp(text, "print") == 0) return TOK_PRINT;
+    return TOK_IDENT;  // Not a keyword — it's a user-defined name
+}
+```
+
+`make_token` is a simple constructor: it fills in the three fields of a `Token` and returns it by value (not as a pointer — `Token` is small enough that copying is fine).
+
+`keyword_type` checks each keyword one by one. This is O(n) where n is the number of keywords — fine for our 7 keywords. A production compiler would use a hash map for O(1) lookup.
+
+### Step 4: Scan Identifiers, Keywords, and Numbers
+
+Now we build the core tokenization function: `next_char_token`. This function decides what kind of token the current position represents.
+
+First, handle end-of-file and comments:
+
+```c
+static Token next_char_token(CharLexer *cl) {
+    skip_whitespace(cl);
+
+    if (cl->ch == '\0') {
+        return make_token(TOK_EOF, strdup(""), cl->line);
+    }
+
+    int line = cl->line;  // Save line number for this token
+
+    // --- Comments: // until end of line ---
+    if (cl->ch == '/' && cl->pos < (int)strlen(cl->source) && cl->source[cl->pos] == '/') {
+        while (cl->ch != '\n' && cl->ch != '\0') {
+            advance(cl);
+        }
+        return next_char_token(cl);  // Recurse to get the next real token
+    }
+```
+
+Next, handle identifiers and keywords. An identifier starts with a letter or underscore, followed by letters, digits, or underscores:
+
+```c
+    // --- Identifiers and keywords ---
+    if (isalpha(cl->ch) || cl->ch == '_') {
+        int start = cl->pos - 1;  // pos was already advanced by advance()
+        while (isalnum(cl->ch) || cl->ch == '_') {
+            advance(cl);
+        }
+        int len = (cl->pos - 1) - start;
+        char *text = malloc(len + 1);     // +1 for null terminator
+        memcpy(text, cl->source + start, len);
+        text[len] = '\0';                 // Null-terminate!
+
+        TokenType type = keyword_type(text);
+        return make_token(type, text, line);
+    }
+```
+
+Let's trace through `let x = 10;`:
+1. We see `'l'` — `isalpha('l')` is true, so we enter the identifier branch.
+2. We consume `l`, `e`, `t` — advancing `pos` each time.
+3. We hit a space — `isalnum(' ')` is false, so we stop.
+4. We extract `"let"`, call `keyword_type("let")`, which returns `TOK_LET`.
+5. We return `make_token(TOK_LET, "let", 1)`.
+
+The `start = cl->pos - 1` calculation accounts for the fact that `advance` increments `pos` **before** we process the character. So when we first enter the identifier branch, `pos` has already been incremented past the first character. Going back one position gives us the start of the word.
+
+The `malloc(len + 1)` and `text[len] = '\0'` pattern is critical: we allocate one extra byte for the null terminator, and we explicitly set it. Without this, `printf` would read past the end of our string into random memory.
+
+Now handle integer literals:
+
+```c
+    // --- Integer literals ---
+    if (isdigit(cl->ch)) {
+        int start = cl->pos - 1;
+        while (isdigit(cl->ch)) {
+            advance(cl);
+        }
+        int len = (cl->pos - 1) - start;
+        char *text = malloc(len + 1);
+        memcpy(text, cl->source + start, len);
+        text[len] = '\0';
+
+        return make_token(TOK_INT, text, line);
+    }
+```
+
+This works the same way as identifiers, but only accepts digits.
+
+### Step 5: Scan Operators and Delimiters
+
+The trickiest part is operators. Some are one character (`+`, `-`), some are two (`==`, `!=`, `<=`, `>=`). When we see `=`, we can't just produce `TOK_ASSIGN` right away — it might be the start of `==`. So we save the character, advance, then check the next character.
+
+Continue in `next_char_token`:
+
+```c
+    // --- Two-character operators ---
+    // We consume the first character, then peek at the next to decide
+    char ch = cl->ch;
+    advance(cl);    // Move past the first character
+
+    if (ch == '=') {
+        if (cl->ch == '=') { advance(cl); return make_token(TOK_EQ, strdup("=="), line); }
+        return make_token(TOK_ASSIGN, strdup("="), line);
+    }
+    if (ch == '!') {
+        if (cl->ch == '=') { advance(cl); return make_token(TOK_NEQ, strdup("!="), line); }
+        fprintf(stderr, "Error line %d: unexpected '!' (did you mean '!='?)\n", line);
+        exit(1);
+    }
+    if (ch == '<') {
+        if (cl->ch == '=') { advance(cl); return make_token(TOK_LTE, strdup("<="), line); }
+        return make_token(TOK_LT, strdup("<"), line);
+    }
+    if (ch == '>') {
+        if (cl->ch == '=') { advance(cl); return make_token(TOK_GTE, strdup(">="), line); }
+        return make_token(TOK_GT, strdup(">"), line);
+    }
+
+    // --- Single-character operators and delimiters ---
+    switch (ch) {
+        case '+': return make_token(TOK_PLUS, strdup("+"), line);
+        case '-': return make_token(TOK_MINUS, strdup("-"), line);
+        case '*': return make_token(TOK_STAR, strdup("*"), line);
+        case '/': return make_token(TOK_SLASH, strdup("/"), line);
+        case '(': return make_token(TOK_LPAREN, strdup("("), line);
+        case ')': return make_token(TOK_RPAREN, strdup(")"), line);
+        case '{': return make_token(TOK_LBRACE, strdup("{"), line);
+        case '}': return make_token(TOK_RBRACE, strdup("}"), line);
+        case ';': return make_token(TOK_SEMICOLON, strdup(";"), line);
+        case ',': return make_token(TOK_COMMA, strdup(","), line);
+        default:
+            fprintf(stderr, "Error line %d: unexpected character '%c'\n", line, ch);
+            exit(1);
+    }
+}
+```
+
+For `!` specifically, if it's not followed by `=`, it's an error — our language doesn't have a logical NOT operator yet. For single-character tokens, the `switch` statement is straightforward and fast.
+
+### Step 6: The Batch Tokenizer
+
+This is the function the outside world calls. It creates a `CharLexer`, calls `next_char_token` in a loop, and collects all tokens into a dynamic array.
+
+Add to `lexer.c`:
+
+```c
+TokenList *tokenize(char *source) {
+    CharLexer cl;
+    cl.source = source;
+    cl.pos = 0;
+    cl.line = 1;
+    cl.ch = ' ';
+    advance(&cl);  // Load the first character
+
+    int cap = 64;
+    Token *tokens = malloc(sizeof(Token) * cap);
+    int count = 0;
+
+    Token tok;
+    do {
+        tok = next_char_token(&cl);
+        if (count >= cap) {
+            cap *= 2;  // Double capacity when full
+            tokens = realloc(tokens, sizeof(Token) * cap);
+        }
+        tokens[count++] = tok;
+    } while (tok.type != TOK_EOF);
+
+    TokenList *tl = malloc(sizeof(TokenList));
+    tl->tokens = tokens;
+    tl->count = count;
+    tl->pos = 0;
+    return tl;
+}
+```
+
+This is the **dynamic array pattern** in C: start with some initial capacity (64), and when you run out of space, double it with `realloc`. This gives you amortized O(1) insertion — each element is moved at most once on average. The `realloc` function handles the complex work: if there's room after the current allocation, it extends in place; otherwise, it allocates a new block, copies the data, and frees the old one.
+
+### Step 7: Memory Cleanup and Parser Helpers
+
+Every `malloc` needs a matching `free`. The token data we allocated must be released when we're done:
+
+```c
+void token_list_free(TokenList *tl) {
+    for (int i = 0; i < tl->count; i++) {
+        free(tl->tokens[i].text);  // Each token's text was individually malloc'd
+    }
+    free(tl->tokens);  // The token array itself
+    free(tl);            // The TokenList struct
+}
+```
+
+Each token's `text` field was allocated with `malloc` (for identifiers and numbers) or `strdup` (for operators and keywords). We must free every one of them. Then we free the token array, and finally the `TokenList` struct itself. **The order matters**: we can't free `tl` before we've freed the things inside it.
+
+These four functions are the interface the parser uses to walk through the token array:
+
+```c
+Token peek(TokenList *tl) {
+    return tl->tokens[tl->pos];
+}
+
+Token peek_next(TokenList *tl) {
+    if (tl->pos + 1 < tl->count) {
+        return tl->tokens[tl->pos + 1];
+    }
+    return tl->tokens[tl->count - 1];  // Return EOF if at end
+}
+
+Token next(TokenList *tl) {
+    Token tok = tl->tokens[tl->pos];
+    if (tl->pos < tl->count - 1) {
+        tl->pos++;  // Advance position
+    }
+    return tok;
+}
+
+Token expect(TokenList *tl, TokenType type) {
+    Token tok = next(tl);
+    if (tok.type != type) {
+        fprintf(stderr, "Error line %d: expected token type %d, got '%s'\n",
+                tok.line, type, tok.text);
+        exit(1);
+    }
+    return tok;
+}
+```
+
+- **`peek`** — Look at the current token without consuming it. Returns a copy of the token at the current position.
+- **`peek_next`** — Look one token ahead. This is crucial for disambiguating: when we see `x`, is it a variable or a function call? We check `peek_next` — if it's `(`, it's a function call.
+- **`next`** — Consume the current token and advance. Returns the consumed token.
+- **`expect`** — Like `next`, but crashes the program if the token isn't the expected type. This is how we enforce syntax rules: `expect(tl, TOK_SEMICOLON)` means "there must be a semicolon here, and if there isn't, it's a syntax error."
+
+These four functions are why we tokenize everything upfront. With a streaming lexer, `peek` and `peek_next` would require saving and restoring state. With our pre-tokenized array, they're just array lookups — dead simple and zero-cost.
+
+### Step 8: Update `main.c` to Use the Lexer
+
+Now we wire the lexer into our entry point. Update `main.c`:
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include "lexer.h"
+
+int main(int argc, char **argv) {
+    if (argc != 2) {
+        fprintf(stderr, "Usage: lotus <source-file>\n");
+        return 1;
+    }
+
+    // Read the entire source file into memory
+    FILE *f = fopen(argv[1], "r");
+    if (!f) {
+        fprintf(stderr, "Error: cannot open file '%s'\n", argv[1]);
+        return 1;
+    }
+    fseek(f, 0, SEEK_END);          // Seek to end of file
+    long size = ftell(f);            // Get current position (= file size)
+    fseek(f, 0, SEEK_SET);           // Seek back to beginning
+    char *source = malloc(size + 1); // Allocate size + 1 for null terminator
+    fread(source, 1, size, f);      // Read the entire file
+    source[size] = '\0';             // Null-terminate!
+    fclose(f);
+
+    // Tokenize
+    TokenList *tl = tokenize(source);
+
+    // Print all tokens
+    for (int i = 0; i < tl->count; i++) {
+        printf("Token type=%d text='%s' line=%d\n",
+               tl->tokens[i].type, tl->tokens[i].text, tl->tokens[i].line);
+    }
+
+    // Clean up
+    token_list_free(tl);
+    free(source);
+    return 0;
+}
+```
+
+The file-reading code is worth understanding:
+1. `fseek(f, 0, SEEK_END)` — jump to the end of the file
+2. `ftell(f)` — get our current position, which equals the file size in bytes
+3. `fseek(f, 0, SEEK_SET)` — jump back to the beginning
+4. `fread(source, 1, size, f)` — read `size` bytes from the file into `source`
+5. `source[size] = '\0'` — **critical**: add the null terminator!
+
+Update `build.sh` to include `lexer.c`:
+
+```bash
+#!/bin/bash
+set -e
+gcc -Wall -Wextra -o lotus main.c lexer.c
+```
+
+### Step 9: Test the Lexer
+
+Create a test file `tests/test1.lotus`:
+
+```
+let x = 10 + 20;
+```
+
+Now test it:
+
+```bash
+./build.sh
+./lotus tests/test1.lotus
+```
+
+You should see output like:
+
+```
+Token type=1 text='let' line=1
+Token type=8 text='x' line=1
+Token type=17 text='=' line=1
+Token type=6 text='10' line=1
+Token type=11 text='+' line=1
+Token type=6 text='20' line=1
+Token type=24 text=';' line=1
+Token type=26 text='' line=1
+```
+
+The exact numbers come from the `TokenType` enum positions. What matters is that the token **types** are correct and the **text** matches what we expect. The last token is `TOK_EOF` with empty text.
+
+**Checkpoint**: Your lexer converts raw source text into structured tokens. Try changing the test file — add keywords, try invalid characters, experiment. This is the first real stage of your compiler. Every programming language, from Python to Rust, has a lexer that does exactly this job.
+
+---
+
+## Complete Files for Phase 1
+
+### `lexer.h`
+
+```c
+#ifndef LEXER_H
+#define LEXER_H
+
+typedef enum {
+    TOK_FN,
+    TOK_LET,
+    TOK_IF,
+    TOK_ELSE,
+    TOK_WHILE,
+    TOK_RETURN,
+    TOK_PRINT,
+    TOK_INT,
+    TOK_IDENT,
+    TOK_PLUS,
+    TOK_MINUS,
+    TOK_STAR,
+    TOK_SLASH,
+    TOK_ASSIGN,
+    TOK_EQ,
+    TOK_NEQ,
+    TOK_LT,
+    TOK_LTE,
+    TOK_GT,
+    TOK_GTE,
+    TOK_LPAREN,
+    TOK_RPAREN,
+    TOK_LBRACE,
+    TOK_RBRACE,
+    TOK_SEMICOLON,
+    TOK_COMMA,
+    TOK_EOF,
+} TokenType;
+
+typedef struct {
+    TokenType type;
+    char *text;
+    int line;
+} Token;
+
+typedef struct {
+    Token *tokens;
+    int count;
+    int pos;
+} TokenList;
+
+TokenList *tokenize(char *source);
+void token_list_free(TokenList *tl);
+
+Token peek(TokenList *tl);
+Token peek_next(TokenList *tl);
+Token next(TokenList *tl);
+Token expect(TokenList *tl, TokenType type);
+
+#endif
+```
+
+### `lexer.c`
 
 ```c
 #include "lexer.h"
@@ -581,311 +1102,7 @@ Token expect(TokenList *tl, TokenType type) {
 }
 ```
 
-That's the whole file. Now let's walk through it piece by piece so you understand every part.
-
-### Step 1: Includes and the Internal Lexer Structure
-
-We start with includes and a `CharLexer` struct that tracks our position in the source code. This struct is `static` (file-private) — only `lexer.c` uses it. The outside world only sees the `TokenList` type:
-
-```c
-#include "lexer.h"
-#include <stdlib.h>
-#include <string.h>
-#include <ctype.h>
-#include <stdio.h>
-
-typedef struct {
-    char *source;   // The full source code string
-    int pos;        // Current position in the source (index into source[])
-    int line;        // Current line number (for error messages)
-    char ch;        // The current character we're looking at
-} CharLexer;
-```
-
-`source` is the raw source code. `pos` is how far we've read. `line` tracks which line we're on so we can report errors like "unexpected character on line 12." `ch` is the character at our current position.
-
-### Step 2: Character Advancement and Whitespace Skipping
-
-`advance` moves to the next character. `skip_whitespace` skips over spaces, tabs, and newlines:
-
-```c
-static void advance(CharLexer *cl) {
-    if (cl->pos >= (int)strlen(cl->source)) {
-        cl->ch = '\0';   // End of file — set to null character
-        return;
-    }
-    cl->ch = cl->source[cl->pos];
-    cl->pos++;
-    if (cl->ch == '\n') {
-        cl->line++;       // Track line numbers for error reporting
-    }
-}
-
-static void skip_whitespace(CharLexer *cl) {
-    while (cl->ch == ' ' || cl->ch == '\t' || cl->ch == '\n' || cl->ch == '\r') {
-        advance(cl);
-    }
-}
-```
-
-The `static` keyword means these functions are private to `lexer.c`. No other file can call them. This is C's version of encapsulation — like `private` methods in other languages.
-
-Notice how `advance` sets `cl->ch` to `'\0'` when we reach the end. This is a common C pattern: the null character serves as a sentinel value marking "we're done."
-
-### Step 3: Token Creation and Keyword Detection
-
-These helpers create tokens and determine if a word is a keyword:
-
-```c
-static Token make_token(TokenType type, char *text, int line) {
-    Token tok;
-    tok.type = type;
-    tok.text = text;
-    tok.line = line;
-    return tok;
-}
-
-static int is_keyword(char *text) {
-    return strcmp(text, "fn") == 0 ||
-           strcmp(text, "let") == 0 ||
-           strcmp(text, "if") == 0 ||
-           strcmp(text, "else") == 0 ||
-           strcmp(text, "while") == 0 ||
-           strcmp(text, "return") == 0 ||
-           strcmp(text, "print") == 0;
-}
-
-static TokenType keyword_type(char *text) {
-    if (strcmp(text, "fn") == 0) return TOK_FN;
-    if (strcmp(text, "let") == 0) return TOK_LET;
-    if (strcmp(text, "if") == 0) return TOK_IF;
-    if (strcmp(text, "else") == 0) return TOK_ELSE;
-    if (strcmp(text, "while") == 0) return TOK_WHILE;
-    if (strcmp(text, "return") == 0) return TOK_RETURN;
-    if (strcmp(text, "print") == 0) return TOK_PRINT;
-    return TOK_IDENT;  // Not a keyword — it's a user-defined name
-}
-```
-
-`make_token` is a simple constructor: it fills in the three fields of a `Token` and returns it by value (not as a pointer — `Token` is small enough that copying is fine).
-
-`keyword_type` checks each keyword one by one. This is O(n) where n is the number of keywords — fine for our 7 keywords. A production compiler would use a hash map for O(1) lookup.
-
-### Step 4: The Main Tokenization Logic — Comments and Identifiers
-
-This is the core function. It decides what kind of token the current position represents:
-
-```c
-static Token next_char_token(CharLexer *cl) {
-    skip_whitespace(cl);
-
-    // End of file
-    if (cl->ch == '\0') {
-        return make_token(TOK_EOF, strdup(""), cl->line);
-    }
-
-    int line = cl->line;  // Save line number for this token
-
-    // --- Comments: // until end of line ---
-    if (cl->ch == '/' && cl->pos < (int)strlen(cl->source) && cl->source[cl->pos] == '/') {
-        while (cl->ch != '\n' && cl->ch != '\0') {
-            advance(cl);  // Skip everything on this line
-        }
-        return next_char_token(cl);  // Recurse to get the next real token
-    }
-
-    // --- Identifiers and keywords ---
-    if (isalpha(cl->ch) || cl->ch == '_') {
-        int start = cl->pos - 1;  // pos was already advanced by advance()
-        while (isalnum(cl->ch) || cl->ch == '_') {
-            advance(cl);
-        }
-        int len = (cl->pos - 1) - start;
-        char *text = malloc(len + 1);     // +1 for null terminator
-        memcpy(text, cl->source + start, len);
-        text[len] = '\0';                 // Null-terminate!
-
-        TokenType type = keyword_type(text);
-        return make_token(type, text, line);
-    }
-```
-
-Let's trace through `let x = 10;`:
-1. We see `'l'` — `isalpha('l')` is true, so we enter the identifier branch.
-2. We consume `l`, `e`, `t` — advancing `pos` each time.
-3. We hit a space — `isalnum(' ')` is false, so we stop.
-4. We extract `"let"`, call `keyword_type("let")`, which returns `TOK_LET`.
-5. We return `make_token(TOK_LET, "let", 1)`.
-
-The `start = cl->pos - 1` calculation accounts for the fact that `advance` increments `pos` **before** we process the character. So when we first enter the identifier branch, `pos` has already been incremented past the first character. Going back one position gives us the start of the word.
-
-The `malloc(len + 1)` and `text[len] = '\0'` pattern is critical: we allocate one extra byte for the null terminator, and we explicitly set it. Without this, `printf` would read past the end of our string into random memory.
-
-### Step 5: Numbers, Two-Character Operators, and Single-Character Tokens
-
-Continuing `next_char_token`:
-
-```c
-    // --- Integer literals ---
-    if (isdigit(cl->ch)) {
-        int start = cl->pos - 1;
-        while (isdigit(cl->ch)) {
-            advance(cl);
-        }
-        int len = (cl->pos - 1) - start;
-        char *text = malloc(len + 1);
-        memcpy(text, cl->source + start, len);
-        text[len] = '\0';
-
-        return make_token(TOK_INT, text, line);
-    }
-
-    // --- Two-character operators ---
-    // We consume the first character, then peek at the next to decide
-    char ch = cl->ch;
-    advance(cl);    // Move past the first character
-
-    if (ch == '=') {
-        if (cl->ch == '=') { advance(cl); return make_token(TOK_EQ, strdup("=="), line); }
-        return make_token(TOK_ASSIGN, strdup("="), line);
-    }
-    if (ch == '!') {
-        if (cl->ch == '=') { advance(cl); return make_token(TOK_NEQ, strdup("!="), line); }
-        fprintf(stderr, "Error line %d: unexpected '!' (did you mean '!=')\n", line);
-        exit(1);
-    }
-    if (ch == '<') {
-        if (cl->ch == '=') { advance(cl); return make_token(TOK_LTE, strdup("<="), line); }
-        return make_token(TOK_LT, strdup("<"), line);
-    }
-    if (ch == '>') {
-        if (cl->ch == '=') { advance(cl); return make_token(TOK_GTE, strdup(">="), line); }
-        return make_token(TOK_GT, strdup(">"), line);
-    }
-
-    // --- Single-character operators and delimiters ---
-    switch (ch) {
-        case '+': return make_token(TOK_PLUS, strdup("+"), line);
-        case '-': return make_token(TOK_MINUS, strdup("-"), line);
-        case '*': return make_token(TOK_STAR, strdup("*"), line);
-        case '/': return make_token(TOK_SLASH, strdup("/"), line);
-        case '(': return make_token(TOK_LPAREN, strdup("("), line);
-        case ')': return make_token(TOK_RPAREN, strdup(")"), line);
-        case '{': return make_token(TOK_LBRACE, strdup("{"), line);
-        case '}': return make_token(TOK_RBRACE, strdup("}"), line);
-        case ';': return make_token(TOK_SEMICOLON, strdup(";"), line);
-        case ',': return make_token(TOK_COMMA, strdup(","), line);
-        default:
-            fprintf(stderr, "Error line %d: unexpected character '%c'\n", line, ch);
-            exit(1);
-    }
-}  // End of next_char_token
-```
-
-The two-character operator handling is the trickiest part. When we see `=`, we can't just produce `TOK_ASSIGN` right away — it might be the start of `==`. So we save the character, advance, then check the next character. If it's also `=`, we produce `TOK_EQ` (equals operator). If not, we produce `TOK_ASSIGN` (assignment operator).
-
-The same logic applies to `!=`, `<=`, and `>=`. For `!` specifically, if it's not followed by `=`, it's an error — our language doesn't have a logical NOT operator yet.
-
-For single-character tokens, the `switch` statement is straightforward and fast.
-
-### Step 6: The Public Tokenize Function
-
-This is the function the outside world calls. It creates a `CharLexer`, calls `next_char_token` in a loop, and collects all tokens into an array:
-
-```c
-TokenList *tokenize(char *source) {
-    CharLexer cl;
-    cl.source = source;
-    cl.pos = 0;
-    cl.line = 1;
-    cl.ch = ' ';
-    advance(&cl);  // Load the first character
-
-    int cap = 64;
-    Token *tokens = malloc(sizeof(Token) * cap);
-    int count = 0;
-
-    Token tok;
-    do {
-        tok = next_char_token(&cl);
-        if (count >= cap) {
-            cap *= 2;  // Double capacity when full
-            tokens = realloc(tokens, sizeof(Token) * cap);
-        }
-        tokens[count++] = tok;
-    } while (tok.type != TOK_EOF);
-
-    TokenList *tl = malloc(sizeof(TokenList));
-    tl->tokens = tokens;
-    tl->count = count;
-    tl->pos = 0;
-    return tl;
-}
-```
-
-This is the **dynamic array pattern** in C: start with some initial capacity (64), and when you run out of space, double it with `realloc`. This gives you amortized O(1) insertion — each element is moved at most once on average. The `realloc` function handles the complex work: if there's room after the current allocation, it extends in place; otherwise, it allocates a new block, copies the data, and frees the old one.
-
-### Step 7: Memory Cleanup
-
-Every `malloc` needs a matching `free`. The token data we allocated must be released when we're done:
-
-```c
-void token_list_free(TokenList *tl) {
-    for (int i = 0; i < tl->count; i++) {
-        free(tl->tokens[i].text);  // Each token's text was individually malloc'd
-    }
-    free(tl->tokens);  // The token array itself
-    free(tl);            // The TokenList struct
-}
-```
-
-Each token's `text` field was allocated with `malloc` (for identifiers and numbers) or `strdup` (for operators and keywords). We must free every one of them. Then we free the token array, and finally the `TokenList` struct itself. **The order matters**: we can't free `tl` before we've freed the things inside it.
-
-### Step 8: Parser Helper Functions
-
-These four functions are the interface the parser uses to walk through the token array:
-
-```c
-Token peek(TokenList *tl) {
-    return tl->tokens[tl->pos];
-}
-
-Token peek_next(TokenList *tl) {
-    if (tl->pos + 1 < tl->count) {
-        return tl->tokens[tl->pos + 1];
-    }
-    return tl->tokens[tl->count - 1];  // Return EOF if at end
-}
-
-Token next(TokenList *tl) {
-    Token tok = tl->tokens[tl->pos];
-    if (tl->pos < tl->count - 1) {
-        tl->pos++;  // Advance position
-    }
-    return tok;
-}
-
-Token expect(TokenList *tl, TokenType type) {
-    Token tok = next(tl);
-    if (tok.type != type) {
-        fprintf(stderr, "Error line %d: expected token type %d, got '%s'\n",
-                tok.line, type, tok.text);
-        exit(1);
-    }
-    return tok;
-}
-```
-
-- **`peek`** — Look at the current token without consuming it. Returns a copy of the token at the current position.
-- **`peek_next`** — Look one token ahead. This is crucial for disambiguating: when we see `x`, is it a variable or a function call? We check `peek_next` — if it's `(`, it's a function call.
-- **`next`** — Consume the current token and advance. Returns the consumed token.
-- **`expect`** — Like `next`, but crashes the program if the token isn't the expected type. This is how we enforce syntax rules: `expect(tl, TOK_SEMICOLON)` means "there must be a semicolon here, and if there isn't, it's a syntax error."
-
-These four functions are why we tokenize everything upfront. With a streaming lexer, `peek` and `peek_next` would require saving and restoring state. With our pre-tokenized array, they're just array lookups — dead simple and zero-cost.
-
-## Testing the Lexer
-
-Update `main.c` to use our lexer:
+### `main.c` (for Phase 1)
 
 ```c
 #include <stdio.h>
@@ -898,80 +1115,39 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    // Read the entire source file into memory
     FILE *f = fopen(argv[1], "r");
     if (!f) {
         fprintf(stderr, "Error: cannot open file '%s'\n", argv[1]);
         return 1;
     }
-    fseek(f, 0, SEEK_END);          // Seek to end of file
-    long size = ftell(f);            // Get current position (= file size)
-    fseek(f, 0, SEEK_SET);           // Seek back to beginning
-    char *source = malloc(size + 1); // Allocate size + 1 for null terminator
-    fread(source, 1, size, f);      // Read the entire file
-    source[size] = '\0';             // Null-terminate!
+    fseek(f, 0, SEEK_END);
+    long size = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    char *source = malloc(size + 1);
+    fread(source, 1, size, f);
+    source[size] = '\0';
     fclose(f);
 
-    // Tokenize
     TokenList *tl = tokenize(source);
 
-    // Print all tokens
     for (int i = 0; i < tl->count; i++) {
         printf("Token type=%d text='%s' line=%d\n",
                tl->tokens[i].type, tl->tokens[i].text, tl->tokens[i].line);
     }
 
-    // Clean up
     token_list_free(tl);
     free(source);
     return 0;
 }
 ```
 
-The file-reading code is worth understanding:
-1. `fseek(f, 0, SEEK_END)` — jump to the end of the file
-2. `ftell(f)` — get our current position, which equals the file size in bytes
-3. `fseek(f, 0, SEEK_SET)` — jump back to the beginning
-4. `fread(source, 1, size, f)` — read `size` bytes from the file into `source`
-5. `source[size] = '\0'` — **critical**: add the null terminator!
-
-Update `build.sh` to include `lexer.c`:
+### `build.sh` (for Phase 1)
 
 ```bash
 #!/bin/bash
 set -e
 gcc -Wall -Wextra -o lotus main.c lexer.c
 ```
-
-Create a test file `tests/test1.lotus`:
-
-```
-let x = 10 + 20;
-```
-
-Now test it:
-
-```bash
-./build.sh
-./lotus tests/test1.lotus
-```
-
-You should see output like:
-
-```
-Token type=1 text='let' line=1
-Token type=8 text='x' line=1
-Token type=17 text='=' line=1
-Token type=6 text='10' line=1
-Token type=11 text='+' line=1
-Token type=6 text='20' line=1
-Token type=22 text=';' line=1
-Token type=24 text='' line=1
-```
-
-The numbers come from the `TokenType` enum — `TOK_LET` is position 0, `TOK_FN` is position 0... actually, the exact numbers don't matter. What matters is that the token **types** are correct and the **text** matches what we expect. The last token is `TOK_EOF` with empty text.
-
-**Checkpoint**: Your lexer converts raw source text into structured tokens. Try changing the test file — add keywords, try invalid characters, experiment. This is the first real stage of your compiler. Every programming language, from Python to Rust, has a lexer that does exactly this job.
 
 ---
 
@@ -999,11 +1175,22 @@ Trees are the natural representation for nested, hierarchical structures. HTML i
 
 The AST is the central data structure of a compiler. The lexer feeds tokens to the parser. The parser produces an AST. The code generator walks the AST and produces output. Every subsequent phase works with the AST, not with raw text or tokens.
 
-## The Node Structure
+---
 
-Our AST needs different types of nodes for different language constructs. Let's define them:
+## Recipe: Building the Parser
+
+We'll build the parser incrementally, starting with the data structures, then the expression parser, then statements, then the top-level program structure.
+
+### Step 1: Define AST Nodes in `parser.h`
+
+Our AST needs different types of nodes for different language constructs. Let's define them in a new header file:
 
 ```c
+#ifndef PARSER_H
+#define PARSER_H
+
+#include "lexer.h"
+
 typedef enum {
     NODE_PROGRAM,
     NODE_FN_DECL,
@@ -1019,11 +1206,7 @@ typedef enum {
     NODE_IDENT,
     NODE_FN_CALL,
 } NodeType;
-```
 
-Each node needs different data depending on its type. A `NODE_INT_LIT` needs an integer value. A `NODE_BINARY_EXPR` needs an operator and two child nodes. A `NODE_IF_STMT` needs a condition, a body, and an optional else branch. Rather than creating a different struct for each type (which would require union types in C), we use a single struct where different fields mean different things depending on `type`:
-
-```c
 typedef struct Node Node;
 
 struct Node {
@@ -1037,6 +1220,18 @@ struct Node {
     Node **children;      // Dynamic array: block stmts / fn params / call args
     int children_count;   // How many children
 };
+
+typedef struct {
+    Node **fn_decls;
+    int fn_decls_count;
+} Program;
+
+Program *parse_program(TokenList *tl);
+void node_free(Node *n);
+void program_free(Program *p);
+void node_print(Node *n, int indent);
+
+#endif
 ```
 
 This is a **tagged union** pattern (simplified). The `type` field tells us how to interpret the other fields. When `type == NODE_INT_LIT`, we read `int_val`. When `type == NODE_BINARY_EXPR`, we read `op`, `left`, and `right`.
@@ -1045,9 +1240,512 @@ Notice `Node **children` — this is a **pointer to an array of pointers**. Each
 
 Also notice `typedef struct Node Node;` on the first line — this is a **forward declaration**. It tells C "there's a struct called Node, and I'm also giving it the short name `Node`" so that the struct can reference itself (since `left`, `right`, and `body` are all `Node *` pointers).
 
-## Creating the Parser Files
+The `Program` struct is the top-level container. A Lotus program is a collection of function declarations, so `Program` holds an array of `Node *` pointers, one per function.
 
-Create `parser.h`:
+### Step 2: Create Node Constructors
+
+Create `parser.c`. We start with includes and helper functions for creating and extending nodes:
+
+```c
+#include "parser.h"
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+
+static Node *node_new(NodeType type) {
+    Node *n = calloc(1, sizeof(Node));  // calloc zeros all fields
+    n->type = type;
+    return n;
+}
+
+static void node_add_child(Node *parent, Node *child) {
+    int count = parent->children_count;
+    parent->children = realloc(parent->children, sizeof(Node *) * (count + 1));
+    parent->children[count] = child;
+    parent->children_count++;
+}
+```
+
+`node_new` uses `calloc` instead of `malloc`. The difference: `malloc` gives you memory with **random garbage** in it. `calloc` gives you memory that's **zeroed out**. This is important because many of our Node fields are optional — an `INT_LIT` node doesn't have a `body`, for example. By zeroing everything, `NULL` pointers are actually `NULL` and `0` values are actually `0`, not random memory.
+
+`node_add_child` grows the `children` array by one each time it's called. In a production compiler, you'd optimize this with a capacity-doubling strategy, but for clarity, `realloc` every time is fine.
+
+### Step 3: Parse Primary Expressions
+
+Primary expressions are the "leaf" nodes of our tree — things that can't be broken down further: numbers, variables, parenthesized expressions, and function calls.
+
+Add the forward declarations first (these functions call each other):
+
+```c
+static Node *parse_expression(TokenList *tl);
+
+static Node *parse_primary(TokenList *tl) {
+    Token tok = peek(tl);
+
+    if (tok.type == TOK_INT) {
+        next(tl);
+        Node *n = node_new(NODE_INT_LIT);
+        n->int_val = atol(tok.text);
+        return n;
+    }
+
+    if (tok.type == TOK_LPAREN) {
+        next(tl);
+        Node *n = parse_expression(tl);
+        expect(tl, TOK_RPAREN);
+        return n;
+    }
+
+    if (tok.type == TOK_IDENT) {
+        next(tl);
+        Token next_tok = peek(tl);
+
+        if (next_tok.type == TOK_LPAREN) {
+            next(tl);
+            Node *n = node_new(NODE_FN_CALL);
+            n->name = strdup(tok.text);
+
+            if (peek(tl).type != TOK_RPAREN) {
+                node_add_child(n, parse_expression(tl));
+                while (peek(tl).type == TOK_COMMA) {
+                    next(tl);
+                    node_add_child(n, parse_expression(tl));
+                }
+            }
+            expect(tl, TOK_RPAREN);
+            return n;
+        }
+
+        Node *n = node_new(NODE_IDENT);
+        n->name = strdup(tok.text);
+        return n;
+    }
+
+    fprintf(stderr, "Error line %d: unexpected token '%s'\n", tok.line, tok.text);
+    exit(1);
+}
+```
+
+Key ideas:
+- **Integer literals** (`TOK_INT`): Create a `NODE_INT_LIT`, convert the text to a number with `atol`, and return.
+- **Parenthesized expressions** (`TOK_LPAREN`): Parse the inner expression recursively, then expect a closing `)`. This is how `(2 + 3) * 4` works — the parentheses cause the inner expression to be parsed as a separate tree.
+- **Identifiers and function calls** (`TOK_IDENT`): Peek at the next token. If it's `(`, this is a function call — create a `NODE_FN_CALL` and recursively parse comma-separated arguments. Otherwise, it's a plain `NODE_IDENT` variable reference.
+
+The tricky part is disambiguating variables from function calls. Both start with an identifier. We peek at the next token: if it's `(`, it's a function call; otherwise, it's a variable. The `peek`/`next`/`expect` pattern makes this straightforward — look ahead without consuming, then consume when you're sure.
+
+### Step 4: Parse Operators with Precedence
+
+The parser uses a technique called **recursive descent**, which is exactly what it sounds like: we recursively descend through the grammar rules, each rule becoming a function. The beauty of this approach is that **operator precedence falls out naturally from the call hierarchy**.
+
+Add to `parser.c`:
+
+```c
+static Node *parse_multiplicative(TokenList *tl) {
+    Node *left = parse_primary(tl);
+
+    while (peek(tl).type == TOK_STAR || peek(tl).type == TOK_SLASH) {
+        Token op = next(tl);
+        Node *right = parse_primary(tl);
+        Node *bin = node_new(NODE_BINARY_EXPR);
+        bin->op = op.type;
+        bin->left = left;
+        bin->right = right;
+        left = bin;
+    }
+
+    return left;
+}
+
+static Node *parse_additive(TokenList *tl) {
+    Node *left = parse_multiplicative(tl);
+
+    while (peek(tl).type == TOK_PLUS || peek(tl).type == TOK_MINUS) {
+        Token op = next(tl);
+        Node *right = parse_multiplicative(tl);
+        Node *bin = node_new(NODE_BINARY_EXPR);
+        bin->op = op.type;
+        bin->left = left;
+        bin->right = right;
+        left = bin;
+    }
+
+    return left;
+}
+
+static Node *parse_comparison(TokenList *tl) {
+    Node *left = parse_additive(tl);
+
+    while (peek(tl).type == TOK_EQ || peek(tl).type == TOK_NEQ ||
+           peek(tl).type == TOK_LT || peek(tl).type == TOK_LTE ||
+           peek(tl).type == TOK_GT || peek(tl).type == TOK_GTE) {
+        Token op = next(tl);
+        Node *right = parse_additive(tl);
+        Node *bin = node_new(NODE_BINARY_EXPR);
+        bin->op = op.type;
+        bin->left = left;
+        bin->right = right;
+        left = bin;
+    }
+
+    return left;
+}
+
+static Node *parse_expression(TokenList *tl) {
+    return parse_comparison(tl);
+}
+```
+
+The three functions `parse_multiplicative`, `parse_additive`, and `parse_comparison` form a precedence hierarchy. Each calls the one below it, so deeper calls bind tighter.
+
+The key pattern is the **while loop** that builds left-associative trees. For `1 + 2 + 3`, it first parses `1`, then sees `+`, parses `2`, creates a node for `1 + 2`, then that node becomes `left`, it sees another `+`, parses `3`, and creates `(1 + 2) + 3`. The `left = bin;` reassignment is how we chain multiple operations.
+
+The call hierarchy creates precedence: `parse_expression` calls `parse_comparison`, which calls `parse_additive`, which calls `parse_multiplicative`, which calls `parse_primary`. Deeper calls bind tighter, so `2 * 3` is grouped before `1 +`.
+
+### Step 5: Parse Statements
+
+Expressions are one part of the language. Statements are the other. A statement performs an action: declaring a variable, assigning a value, branching, looping, returning, or printing.
+
+Add `parse_block` to `parser.c`:
+
+```c
+static Node *parse_block(TokenList *tl) {
+    expect(tl, TOK_LBRACE);
+    Node *block = node_new(NODE_BLOCK);
+
+    while (peek(tl).type != TOK_RBRACE) {
+        Token tok = peek(tl);
+
+        if (tok.type == TOK_LET) {
+            next(tl);
+            Token name = expect(tl, TOK_IDENT);
+            expect(tl, TOK_ASSIGN);
+            Node *value = parse_expression(tl);
+            expect(tl, TOK_SEMICOLON);
+
+            Node *n = node_new(NODE_LET_STMT);
+            n->name = strdup(name.text);
+            n->left = value;
+            node_add_child(block, n);
+
+        } else if (tok.type == TOK_IF) {
+            next(tl);
+            expect(tl, TOK_LPAREN);
+            Node *cond = parse_expression(tl);
+            expect(tl, TOK_RPAREN);
+
+            Node *n = node_new(NODE_IF_STMT);
+            n->left = cond;
+            n->body = parse_block(tl);
+
+            if (peek(tl).type == TOK_ELSE) {
+                next(tl);
+                n->right = parse_block(tl);
+            }
+
+            node_add_child(block, n);
+
+        } else if (tok.type == TOK_WHILE) {
+            next(tl);
+            expect(tl, TOK_LPAREN);
+            Node *cond = parse_expression(tl);
+            expect(tl, TOK_RPAREN);
+
+            Node *n = node_new(NODE_WHILE_STMT);
+            n->left = cond;
+            n->body = parse_block(tl);
+            node_add_child(block, n);
+
+        } else if (tok.type == TOK_RETURN) {
+            next(tl);
+            Node *value = parse_expression(tl);
+            expect(tl, TOK_SEMICOLON);
+
+            Node *n = node_new(NODE_RETURN_STMT);
+            n->left = value;
+            node_add_child(block, n);
+
+        } else if (tok.type == TOK_PRINT) {
+            next(tl);
+            expect(tl, TOK_LPAREN);
+            Node *value = parse_expression(tl);
+            expect(tl, TOK_RPAREN);
+            expect(tl, TOK_SEMICOLON);
+
+            Node *n = node_new(NODE_PRINT_STMT);
+            n->left = value;
+            node_add_child(block, n);
+
+        } else if (tok.type == TOK_IDENT && peek_next(tl).type == TOK_ASSIGN) {
+            Token name = next(tl);
+            expect(tl, TOK_ASSIGN);
+            Node *value = parse_expression(tl);
+            expect(tl, TOK_SEMICOLON);
+
+            Node *n = node_new(NODE_ASSIGN_STMT);
+            n->name = strdup(name.text);
+            n->left = value;
+            node_add_child(block, n);
+
+        } else {
+            Node *expr = parse_expression(tl);
+            expect(tl, TOK_SEMICOLON);
+            node_add_child(block, expr);
+        }
+    }
+
+    expect(tl, TOK_RBRACE);
+    return block;
+}
+```
+
+The pattern for each statement type is the same: see the keyword, consume it, parse the sub-parts, build a node, add it to the block.
+
+A few highlights:
+- **Let statements** (`let x = expr;`): Consume `let`, expect an identifier, expect `=`, parse the expression, expect `;`.
+- **If/else**: Consume `if`, expect `(`, parse the condition, expect `)`, then recursively call `parse_block` for the body. If `else` follows, parse another block for the else branch.
+- **Assignment** (`x = expr;`): Disambiguate from function calls by using `peek_next` — if the token after the identifier is `=`, it's an assignment.
+- **Expression statement**: The final `else` branch handles cases where an expression is written on its own line, like `foo(1, 2);`.
+
+Notice how `parse_block` calls itself recursively for `if` bodies. This is how nested blocks work — `{ if (x) { ... } }` triggers `parse_block` → sees `if` → calls `parse_block` again for the body. The recursion naturally handles any nesting depth.
+
+### Step 6: Parse Programs and Functions
+
+A Lotus program is a collection of functions. Our `parse_program` function handles this:
+
+```c
+Program *parse_program(TokenList *tl) {
+    Program *prog = calloc(1, sizeof(Program));
+    int cap = 8;
+    prog->fn_decls = malloc(sizeof(Node *) * cap);
+    prog->fn_decls_count = 0;
+
+    while (peek(tl).type != TOK_EOF) {
+        expect(tl, TOK_FN);
+        Token name = expect(tl, TOK_IDENT);
+        expect(tl, TOK_LPAREN);
+
+        Node *fn = node_new(NODE_FN_DECL);
+        fn->name = strdup(name.text);
+
+        // Parse parameters (stored as IDENT children on the function node)
+        if (peek(tl).type != TOK_RPAREN) {
+            Token param = expect(tl, TOK_IDENT);
+            Node *p = node_new(NODE_IDENT);
+            p->name = strdup(param.text);
+            node_add_child(fn, p);
+
+            while (peek(tl).type == TOK_COMMA) {
+                next(tl);
+                param = expect(tl, TOK_IDENT);
+                p = node_new(NODE_IDENT);
+                p->name = strdup(param.text);
+                node_add_child(fn, p);
+            }
+        }
+        expect(tl, TOK_RPAREN);
+
+        fn->body = parse_block(tl);
+
+        // Grow the function list if needed
+        if (prog->fn_decls_count >= cap) {
+            cap *= 2;
+            prog->fn_decls = realloc(prog->fn_decls, sizeof(Node *) * cap);
+        }
+        prog->fn_decls[prog->fn_decls_count++] = fn;
+    }
+
+    return prog;
+}
+```
+
+Parameters are stored as `IDENT` children of the `FN_DECL` node. This is a pragmatic choice — we could have added a separate `NODE_PARAM` type, but using `NODE_IDENT` with its `name` field is simpler and works just as well. The code generator will look at `fn->children_count` to know how many parameters a function has.
+
+### Step 7: Memory Cleanup and Debug Printing
+
+In C, every `malloc` needs a matching `free`. Our cleanup functions recursively free the entire AST:
+
+```c
+void node_free(Node *n) {
+    if (!n) return;
+    free(n->name);
+    node_free(n->left);
+    node_free(n->right);
+    node_free(n->body);
+    for (int i = 0; i < n->children_count; i++) {
+        node_free(n->children[i]);
+    }
+    free(n->children);
+    free(n);
+}
+
+void program_free(Program *p) {
+    for (int i = 0; i < p->fn_decls_count; i++) {
+        node_free(p->fn_decls[i]);
+    }
+    free(p->fn_decls);
+    free(p);
+}
+```
+
+This is **recursive memory deallocation** — we walk the tree, freeing each node, and each node frees its children before freeing itself. The `if (!n) return;` guard is essential: some node fields (like `right` on an if-statement without an else branch) are `NULL`.
+
+To verify our parser works, we need a way to visualize the AST:
+
+```c
+static void print_indent(int indent) {
+    for (int i = 0; i < indent; i++) {
+        printf("  ");
+    }
+}
+
+static const char *node_type_name(NodeType t) {
+    switch (t) {
+        case NODE_PROGRAM:     return "Program";
+        case NODE_FN_DECL:     return "FnDecl";
+        case NODE_LET_STMT:    return "LetStmt";
+        case NODE_ASSIGN_STMT: return "AssignStmt";
+        case NODE_IF_STMT:     return "IfStmt";
+        case NODE_WHILE_STMT:  return "WhileStmt";
+        case NODE_RETURN_STMT: return "ReturnStmt";
+        case NODE_PRINT_STMT:  return "PrintStmt";
+        case NODE_BLOCK:       return "Block";
+        case NODE_BINARY_EXPR: return "BinaryExpr";
+        case NODE_INT_LIT:     return "IntLit";
+        case NODE_IDENT:       return "Ident";
+        case NODE_FN_CALL:     return "FnCall";
+        default:               return "Unknown";
+    }
+}
+
+static const char *op_name(TokenType t) {
+    switch (t) {
+        case TOK_PLUS:  return "+";
+        case TOK_MINUS: return "-";
+        case TOK_STAR:  return "*";
+        case TOK_SLASH: return "/";
+        case TOK_EQ:    return "==";
+        case TOK_NEQ:   return "!=";
+        case TOK_LT:    return "<";
+        case TOK_LTE:   return "<=";
+        case TOK_GT:    return ">";
+        case TOK_GTE:   return ">=";
+        default:        return "?";
+    }
+}
+
+void node_print(Node *n, int indent) {
+    if (!n) return;
+    print_indent(indent);
+    printf("%s", node_type_name(n->type));
+
+    if (n->name) printf(" name='%s'", n->name);
+    if (n->type == NODE_INT_LIT) printf(" value=%ld", n->int_val);
+    if (n->type == NODE_BINARY_EXPR) printf(" op='%s'", op_name(n->op));
+
+    printf("\n");
+
+    node_print(n->left, indent + 1);
+    node_print(n->right, indent + 1);
+    node_print(n->body, indent + 1);
+    for (int i = 0; i < n->children_count; i++) {
+        node_print(n->children[i], indent + 1);
+    }
+}
+```
+
+### Step 8: Update `main.c` and Test
+
+Update `main.c` to use the parser:
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include "lexer.h"
+#include "parser.h"
+
+int main(int argc, char **argv) {
+    if (argc != 2) {
+        fprintf(stderr, "Usage: lotus <source-file>\n");
+        return 1;
+    }
+
+    FILE *f = fopen(argv[1], "r");
+    if (!f) {
+        fprintf(stderr, "Error: cannot open file '%s'\n", argv[1]);
+        return 1;
+    }
+    fseek(f, 0, SEEK_END);
+    long size = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    char *source = malloc(size + 1);
+    fread(source, 1, size, f);
+    source[size] = '\0';
+    fclose(f);
+
+    TokenList *tl = tokenize(source);
+    Program *prog = parse_program(tl);
+
+    printf("=== AST ===\n");
+    for (int i = 0; i < prog->fn_decls_count; i++) {
+        node_print((Node *)prog->fn_decls[i], 0);
+    }
+
+    program_free(prog);
+    token_list_free(tl);
+    free(source);
+    return 0;
+}
+```
+
+Update `build.sh`:
+
+```bash
+#!/bin/bash
+set -e
+gcc -Wall -Wextra -o lotus main.c lexer.c parser.c
+```
+
+Create `tests/test2.lotus`:
+
+```
+fn main() {
+    let x = 10 + 20 * 3;
+    print(x);
+}
+```
+
+Test it:
+
+```bash
+./build.sh
+./lotus tests/test2.lotus
+```
+
+Expected output:
+
+```
+=== AST ===
+FnDecl name='main'
+  Block
+    LetStmt name='x'
+      BinaryExpr op='+'
+        IntLit value=10
+        BinaryExpr op='*'
+          IntLit value=20
+          IntLit value=3
+    PrintStmt
+      Ident name='x'
+```
+
+Notice that `BinaryExpr op='*'` is nested deeper than `BinaryExpr op='+'`. That's correct — the `*` binds tighter, so `20 * 3` forms its own sub-tree, and `10 + (result)` is the outer expression. This is **operator precedence** working exactly as it should.
+
+**Checkpoint**: Your parser converts a flat token stream into a tree structure that captures the meaning of the program. The AST is the compiler's internal representation — it's what all subsequent phases operate on. Getting the AST right is critical, because every bug in the AST becomes a bug in the generated code.
+
+---
+
+## Complete Files for Phase 2
+
+### `parser.h`
 
 ```c
 #ifndef PARSER_H
@@ -1098,9 +1796,7 @@ void node_print(Node *n, int indent);
 #endif
 ```
 
-The `Program` struct is the top-level container. A Lotus program is a collection of function declarations, so `Program` holds an array of `Node *` pointers, one per function.
-
-Now create `parser.c`. This is the brain of our compiler — where flat tokens become structured meaning:
+### `parser.c`
 
 ```c
 #include "parser.h"
@@ -1109,7 +1805,7 @@ Now create `parser.c`. This is the brain of our compiler — where flat tokens b
 #include <stdio.h>
 
 static Node *node_new(NodeType type) {
-    Node *n = calloc(1, sizeof(Node));  // calloc zeros all fields
+    Node *n = calloc(1, sizeof(Node));
     n->type = type;
     return n;
 }
@@ -1120,29 +1816,7 @@ static void node_add_child(Node *parent, Node *child) {
     parent->children[count] = child;
     parent->children_count++;
 }
-```
 
-`node_new` uses `calloc` instead of `malloc`. The difference: `malloc` gives you memory with **random garbage** in it. `calloc` gives you memory that's **zeroed out**. This is important because many of our Node fields are optional — an `INT_LIT` node doesn't have a `body`, for example. By zeroing everything, `NULL` pointers are actually `NULL` and `0` values are actually `0`, not random memory.
-
-`node_add_child` grows the `children` array by one each time it's called. In a production compiler, you'd optimize this with a capacity-doubling strategy, but for clarity, `realloc` every time is fine.
-
-## Recursive Descent Parsing
-
-The parser uses a technique called **recursive descent**, which is exactly what it sounds like: we recursively descend through the grammar rules, each rule becoming a function. When we see `let x = 10 + 2;`, the parser calls:
-
-1. `parse_statement` → sees `let`, calls `parse_let_statement`
-2. `parse_let_statement` → consumes `let` and `x` and `=`, then calls `parse_expression`
-3. `parse_expression` → calls `parse_comparison`, which calls `parse_additive`, which calls `parse_multiplicative`, which calls `parse_primary`
-4. `parse_primary` → sees `10`, creates `NODE_INT_LIT` node
-5. Back in `parse_additive` → sees `+`, calls `parse_multiplicative` again
-6. `parse_primary` → sees `2`, creates another `NODE_INT_LIT` node
-7. `parse_additive` → creates `NODE_BINARY_EXPR` with `left=IntLit(10)`, `op=PLUS`, `right=IntLit(2)`
-
-The beauty of this approach is that **operator precedence falls out naturally from the call hierarchy**. `parse_multiplicative` is called from inside `parse_additive`, so `*` binds tighter than `+` — not because we explicitly coded "multiplication has higher precedence," but because multiplication is deeper in the recursion.
-
-Here's the **complete expression parsing code**. Below, we'll walk through it in detail.
-
-```c
 static Node *parse_expression(TokenList *tl);
 
 static Node *parse_primary(TokenList *tl) {
@@ -1244,11 +1918,7 @@ static Node *parse_comparison(TokenList *tl) {
 static Node *parse_expression(TokenList *tl) {
     return parse_comparison(tl);
 }
-```
 
-And here's the **complete statement/block parsing code**:
-
-```c
 static Node *parse_block(TokenList *tl) {
     expect(tl, TOK_LBRACE);
     Node *block = node_new(NODE_BLOCK);
@@ -1337,141 +2007,7 @@ static Node *parse_block(TokenList *tl) {
     expect(tl, TOK_RBRACE);
     return block;
 }
-```
 
-Now let's walk through the key ideas piece by piece.
-
-#### Primary Expressions — Numbers, Variables, Function Calls
-
-`parse_primary` handles the "leaf" nodes — things that can't be broken down further. Looking at the complete code above, the key ideas are:
-
-- **Integer literals** (`TOK_INT`): Create a `NODE_INT_LIT`, convert the text to a number with `atol`, and return.
-- **Parenthesized expressions** (`TOK_LPAREN`): Parse the inner expression recursively, then expect a closing `)`. This is how `(2 + 3) * 4` works — the parentheses cause the inner expression to be parsed as a separate tree.
-- **Identifiers and function calls** (`TOK_IDENT`): Peek at the next token. If it's `(`, this is a function call — create a `NODE_FN_CALL` and recursively parse comma-separated arguments. Otherwise, it's a plain `NODE_IDENT` variable reference.
-
-The tricky part is disambiguating variables from function calls. Both start with an identifier. We peek at the next token: if it's `(`, it's a function call; otherwise, it's a variable. The `peek`/`next`/`expect` pattern makes this straightforward — look ahead without consuming, then consume when you're sure.
-
-#### Operator Precedence — Multiplication Before Addition
-
-The three functions `parse_multiplicative`, `parse_additive`, and `parse_comparison` form a precedence hierarchy. Each calls the one below it, so deeper calls bind tighter.
-
-The key pattern is the **while loop** that builds left-associative trees. For `1 + 2 + 3`, it first parses `1`, then sees `+`, parses `2`, creates a node for `1 + 2`, then that node becomes `left`, it sees another `+`, parses `3`, and creates `(1 + 2) + 3`. The `left = bin;` reassignment is how we chain multiple operations.
-
-The call hierarchy creates precedence: `parse_expression` calls `parse_comparison`, which calls `parse_additive`, which calls `parse_multiplicative`, which calls `parse_primary`. Deeper calls bind tighter, so `2 * 3` is grouped before `1 +`.
-
-## Parsing Statements
-
-Expressions are one part of the language. Statements are the other. `parse_block` handles the contents of `{ }` blocks — it's a loop that keeps parsing statements until it sees `}`.
-
-Looking at the complete code above, the pattern for each statement type is the same: see the keyword (`let`, `if`, `while`, etc.), consume it, parse the sub-parts, build a node, add it to the block. A few highlights:
-
-- **Let statements** (`let x = expr;`): Consume `let`, expect an identifier, expect `=`, parse the expression, expect `;`.
-- **If/else**: Consume `if`, expect `(`, parse the condition, expect `)`, then recursively call `parse_block` for the body. If `else` follows, parse another block for the else branch.
-- **Assignment** (`x = expr;`): Disambiguate from function calls by using `peek_next` — if the token after the identifier is `=`, it's an assignment.
-
-Notice how `parse_block` calls itself recursively for `if` bodies. This is how nested blocks work — `{ if (x) { ... } }` triggers `parse_block` → sees `if` → calls `parse_block` again for the body. The recursion naturally handles any nesting depth.
-            next(tl);  // consume 'while'
-            expect(tl, TOK_LPAREN);
-            Node *cond = parse_expression(tl);
-            expect(tl, TOK_RPAREN);
-
-            Node *n = node_new(NODE_WHILE_STMT);
-            n->left = cond;
-            n->body = parse_block(tl);
-            node_add_child(block, n);
-
-        } else if (tok.type == TOK_RETURN) {
-            next(tl);  // consume 'return'
-            Node *value = parse_expression(tl);
-            expect(tl, TOK_SEMICOLON);
-
-            Node *n = node_new(NODE_RETURN_STMT);
-            n->left = value;
-            node_add_child(block, n);
-
-        } else if (tok.type == TOK_PRINT) {
-            next(tl);  // consume 'print'
-            expect(tl, TOK_LPAREN);
-            Node *value = parse_expression(tl);
-            expect(tl, TOK_RPAREN);
-            expect(tl, TOK_SEMICOLON);
-
-            Node *n = node_new(NODE_PRINT_STMT);
-            n->left = value;
-            node_add_child(block, n);
-
-        } else if (tok.type == TOK_IDENT && peek_next(tl).type == TOK_ASSIGN) {
-            // Assignment: x = expr;
-            Token name = next(tl);  // consume identifier
-            expect(tl, TOK_ASSIGN);
-            Node *value = parse_expression(tl);
-            expect(tl, TOK_SEMICOLON);
-
-            Node *n = node_new(NODE_ASSIGN_STMT);
-            n->name = strdup(name.text);
-            n->left = value;
-            node_add_child(block, n);
-
-        } else {
-            // Expression statement (just an expression followed by ;)
-            Node *expr = parse_expression(tl);
-            expect(tl, TOK_SEMICOLON);
-            node_add_child(block, expr);
-        }
-    }
-
-    expect(tl, TOK_RBRACE);  // Must end with }
-    return block;
-}
-```
-
-The pattern for each statement type is the same: see the keyword, consume it, parse the sub-parts, build a node, add it to the block.
-
-The tricky case is **assignment** (`x = 5;`). The challenge: when we see an identifier, is it an assignment (`x = 5;`) or a standalone expression (`foo(1, 2);`)? We disambiguate by peeking at the **next** token. If `peek_next(tl)` shows `=`, it's an assignment. Otherwise, it's an expression statement.
-
-The final `else` branch handles **expression statements** — cases where an expression is written on its own line, like `foo(1, 2);`. This isn't used much in our current language, but it's a common feature in languages like C.
-
-## Top-Level Parsing: Functions
-
-A Lotus program is a collection of functions. Our `parse_program` function handles this:
-
-```c
-Program *parse_program(TokenList *tl) {
-    Program *prog = calloc(1, sizeof(Program));
-    int cap = 8;
-    prog->fn_decls = malloc(sizeof(Node *) * cap);
-    prog->fn_decls_count = 0;
-
-    while (peek(tl).type != TOK_EOF) {
-        expect(tl, TOK_FN);
-        Token name = expect(tl, TOK_IDENT);
-        expect(tl, TOK_LPAREN);
-
-        // Parse parameters (as IDENT children)
-        if (peek(tl).type != TOK_RPAREN) {
-            Token param = expect(tl, TOK_IDENT);
-            Node *p = node_new(NODE_IDENT);
-            p->name = strdup(param.text);
-            node_add_child(/* ... we'll add this to fn ... */);
-
-            while (peek(tl).type == TOK_COMMA) {
-                next(tl);
-                param = expect(tl, TOK_IDENT);
-                // Same pattern: create IDENT node, add to fn
-            }
-        }
-        expect(tl, TOK_RPAREN);
-
-        // ... (see complete code below)
-    }
-
-    return prog;
-}
-```
-
-Let me provide the complete `parse_program`:
-
-```c
 Program *parse_program(TokenList *tl) {
     Program *prog = calloc(1, sizeof(Program));
     int cap = 8;
@@ -1486,7 +2022,6 @@ Program *parse_program(TokenList *tl) {
         Node *fn = node_new(NODE_FN_DECL);
         fn->name = strdup(name.text);
 
-        // Parse parameters (stored as IDENT children on the function node)
         if (peek(tl).type != TOK_RPAREN) {
             Token param = expect(tl, TOK_IDENT);
             Node *p = node_new(NODE_IDENT);
@@ -1494,7 +2029,7 @@ Program *parse_program(TokenList *tl) {
             node_add_child(fn, p);
 
             while (peek(tl).type == TOK_COMMA) {
-                next(tl);  // consume ,
+                next(tl);
                 param = expect(tl, TOK_IDENT);
                 p = node_new(NODE_IDENT);
                 p->name = strdup(param.text);
@@ -1505,7 +2040,6 @@ Program *parse_program(TokenList *tl) {
 
         fn->body = parse_block(tl);
 
-        // Grow the function list if needed
         if (prog->fn_decls_count >= cap) {
             cap *= 2;
             prog->fn_decls = realloc(prog->fn_decls, sizeof(Node *) * cap);
@@ -1515,15 +2049,7 @@ Program *parse_program(TokenList *tl) {
 
     return prog;
 }
-```
 
-Parameters are stored as `IDENT` children of the `FN_DECL` node. This is a pragmatic choice — we could have added a separate `NODE_PARAM` type, but using `NODE_IDENT` with its `name` field is simpler and works just as well. The code generator will look at `fn->children_count` to know how many parameters a function has.
-
-## Memory Cleanup
-
-In C, every `malloc` needs a matching `free`. Our cleanup functions recursively free the entire AST:
-
-```c
 void node_free(Node *n) {
     if (!n) return;
     free(n->name);
@@ -1544,17 +2070,7 @@ void program_free(Program *p) {
     free(p->fn_decls);
     free(p);
 }
-```
 
-This is **recursive memory deallocation** — we walk the tree, freeing each node, and each node frees its children before freeing itself. The `if (!n) return;` guard is essential: some node fields (like `right` on an if-statement without an else branch) are `NULL`, and calling `free(NULL)` is technically fine in C, but `node_free(NULL)` would crash if we didn't have that check.
-
-Wait, actually `free(NULL)` is defined to do nothing in the C standard, so the `if (!n) return;` check is mostly defensive. But it's good practice.
-
-## Debug Printing
-
-To verify our parser works, we need a way to visualize the AST:
-
-```c
 static void print_indent(int indent) {
     for (int i = 0; i < indent; i++) {
         printf("  ");
@@ -1616,7 +2132,7 @@ void node_print(Node *n, int indent) {
 }
 ```
 
-## Updating main.c and Testing
+### `main.c` (for Phase 2)
 
 ```c
 #include <stdio.h>
@@ -1658,64 +2174,13 @@ int main(int argc, char **argv) {
 }
 ```
 
-Update `build.sh`:
+### `build.sh` (for Phase 2)
 
 ```bash
 #!/bin/bash
 set -e
 gcc -Wall -Wextra -o lotus main.c lexer.c parser.c
 ```
-
-Create `tests/test2.lotus`:
-
-```
-fn main() {
-    let x = 10 + 20 * 3;
-    print(x);
-}
-```
-
-Test it:
-
-```bash
-./build.sh
-./lotus tests/test2.lotus
-```
-
-Expected output:
-
-```
-=== AST ===
-FnDecl name='main'
-  Block
-    LetStmt name='x'
-      BinaryExpr op='+'
-        IntLit value=10
-        BinaryExpr op='*'
-          IntLit value=20
-          IntLit value=3
-      Wait — that's wrong. Let me re-check...
-```
-
-Actually, with correct precedence (`*` binds tighter than `+`), the AST should show `10 + (20 * 3)`, which means `BinaryExpr op='+'` with `left=IntLit(10)` and `right=BinaryExpr op='*'`. Let me verify the output would look like:
-
-```
-=== AST ===
-FnDecl name='main'
-  Block
-    LetStmt name='x'
-      BinaryExpr op='+'
-        IntLit value=10
-        BinaryExpr op='*'
-          IntLit value=20
-          IntLit value=3
-    PrintStmt
-      Ident name='x'
-```
-
-Notice that `BinaryExpr op='*'` is nested deeper than `BinaryExpr op='+'`. That's correct — the `*` binds tighter, so `20 * 3` forms its own sub-tree, and `10 + (result)` is the outer expression. This is **operator precedence** working exactly as it should.
-
-**Checkpoint**: Your parser converts a flat token stream into a tree structure that captures the meaning of the program. The AST is the compiler's internal representation — it's what all subsequent phases operate on. Getting the AST right is critical, because every bug in the AST becomes a bug in the generated code.
 
 ---
 
@@ -1767,7 +2232,13 @@ On macOS and Linux, functions communicate through a specific protocol. The calli
 
 **macOS quirk**: On macOS, C function names in assembly are prefixed with an underscore. So `printf` becomes `_printf`, `main` becomes `_main`. This is a historical artifact of the Mach-O object file format.
 
-## Creating the Code Generator
+---
+
+## Recipe: Building the Code Generator
+
+We'll build the code generator incrementally. By the end, you'll have a complete compiler that produces working x86-64 assembly.
+
+### Step 1: Create the Header
 
 Create `codegen.h`:
 
@@ -1790,7 +2261,580 @@ void codegen_free(CodeGen *cg);
 #endif
 ```
 
-Now create `codegen.c`. This is the longest and most important file — it's where AST nodes become assembly instructions. Here's the **complete file** so you can see how everything fits together. Below, we'll walk through each piece.
+### Step 2: Build the Variable Map
+
+Create `codegen.c`. We need a way to track which stack offset each variable lives at. When we declare `let x = 10;`, we need to remember that `x` is at `[rbp-8]` so we can find it later.
+
+Add to `codegen.c`:
+
+```c
+#include "codegen.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdarg.h>
+
+typedef struct {
+    char *name;
+    int offset;
+} VarEntry;
+
+typedef struct {
+    VarEntry *entries;
+    int count;
+    int cap;
+} VarMap;
+
+static VarMap *varmap_new() {
+    VarMap *vm = malloc(sizeof(VarMap));
+    vm->entries = malloc(sizeof(VarEntry) * 16);
+    vm->count = 0;
+    vm->cap = 16;
+    return vm;
+}
+
+static void varmap_add(VarMap *vm, char *name, int offset) {
+    if (vm->count >= vm->cap) {
+        vm->cap *= 2;
+        vm->entries = realloc(vm->entries, sizeof(VarEntry) * vm->cap);
+    }
+    vm->entries[vm->count].name = name;
+    vm->entries[vm->count].offset = offset;
+    vm->count++;
+}
+
+static int varmap_get(VarMap *vm, char *name) {
+    for (int i = vm->count - 1; i >= 0; i--) {
+        if (strcmp(vm->entries[i].name, name) == 0) {
+            return vm->entries[i].offset;
+        }
+    }
+    fprintf(stderr, "Error: undefined variable '%s'\n", name);
+    exit(1);
+}
+
+static void varmap_free(VarMap *vm) {
+    free(vm->entries);
+    free(vm);
+}
+```
+
+Why `varmap_get` searches backwards: if we have two variables with the same name (like in nested scopes), the most recent one should shadow the earlier one. Since we add variables in order, searching from the end finds the innermost first.
+
+This is a simple linear search — O(n) where n is the number of variables. A production compiler would use a hash table for O(1) lookup, but for our small functions, linear search is perfectly fast.
+
+### Step 3: CodeGen Engine and Emit Utilities
+
+Add the CodeGen constructor, destructor, and the emit helper:
+
+```c
+CodeGen *codegen_new(FILE *output) {
+    CodeGen *cg = malloc(sizeof(CodeGen));
+    cg->out = output;
+    cg->label_count = 0;
+    cg->stack_depth = 0;
+    return cg;
+}
+
+void codegen_free(CodeGen *cg) {
+    free(cg);
+}
+
+static char *new_label(CodeGen *cg) {
+    char buf[32];
+    snprintf(buf, sizeof(buf), ".L%d", cg->label_count++);
+    return strdup(buf);
+}
+
+static void emit(CodeGen *cg, const char *fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    vfprintf(cg->out, fmt, args);
+    va_end(args);
+    fprintf(cg->out, "\n");
+}
+```
+
+The `emit` function is the heart of code generation. Instead of mixing string formatting with assembly logic, we write:
+
+```c
+emit(cg, "    mov rax, %ld", n->int_val);
+```
+
+...and `emit` handles the `fprintf` call and the newline. The `va_list` mechanism is how C handles variadic (variable-argument) functions — the same approach `printf` uses internally. We pass the format string and arguments straight through to `vfprintf`.
+
+`new_label` generates unique label names like `.L0`, `.L1`, `.L2`. These are used for if/else branches and while loop jumps. Each label is `strdup`'d (allocated on the heap), so we must `free` it when we're done.
+
+### Step 4: Generate Expressions
+
+Every expression evaluation follows one rule: **the result goes in `rax`**. After `gen_expr` returns, `rax` always holds the value of the expression. This convention lets us compose expressions: `a + b` evaluates `a` into `rax`, saves it, evaluates `b` into `rax`, then adds them.
+
+Add the forward declarations and expression generator:
+
+```c
+static void gen_expr(CodeGen *cg, Node *n, VarMap *vm);
+static void gen_stmt(CodeGen *cg, Node *n, VarMap *vm);
+static void gen_block(CodeGen *cg, Node *n, VarMap *vm);
+
+static const char *arg_regs[] = {"rdi", "rsi", "rdx", "rcx", "r8", "r9"};
+
+static void gen_expr(CodeGen *cg, Node *n, VarMap *vm) {
+    switch (n->type) {
+        case NODE_INT_LIT:
+            emit(cg, "    mov rax, %ld", n->int_val);
+            break;
+
+        case NODE_IDENT: {
+            int offset = varmap_get(vm, n->name);
+            emit(cg, "    mov rax, [rbp%+d]", offset);
+            break;
+        }
+```
+
+`NODE_INT_LIT`: Just load the value into `rax`. `mov rax, 42` puts the number 42 in the register.
+
+`NODE_IDENT`: Look up the variable's stack offset (like `-8` or `-16`), then load from memory. `mov rax, [rbp-8]` reads 8 bytes starting at `rbp - 8` and puts them in `rax`. This is how variables work at the machine level — they're just memory locations relative to the base pointer.
+
+Now the tricky part: binary expressions. This push/pop pattern is **the key insight of expression code generation**:
+
+```c
+        case NODE_BINARY_EXPR: {
+            gen_expr(cg, n->right, vm);    // Evaluate right operand first
+            emit(cg, "    push rax");      // Save right operand on stack
+            gen_expr(cg, n->left, vm);      // Evaluate left operand (result in rax)
+            emit(cg, "    pop rcx");       // Pop right operand into rcx
+
+            switch (n->op) {
+                case TOK_PLUS:  emit(cg, "    add rax, rcx"); break;
+                case TOK_MINUS: emit(cg, "    sub rax, rcx"); break;
+                case TOK_STAR:  emit(cg, "    imul rax, rcx"); break;
+                case TOK_SLASH:
+                    emit(cg, "    cqo");
+                    emit(cg, "    idiv rcx");
+                    break;
+```
+
+When we evaluate `a + b`, both `a` and `b` might be complex sub-expressions. Every call to `gen_expr` puts its result in `rax`. If we evaluate the left side first: `a` goes into `rax`. Then we evaluate `b` — but that overwrites `rax`! We've lost `a`'s value.
+
+The solution: evaluate the **right** side first, save it on the stack with `push rax`. Then evaluate the left side into `rax`. Then `pop rcx` to put the saved right side into `rcx`. Now `rax` holds the left operand and `rcx` holds the right operand, and we can add, subtract, multiply, or compare them.
+
+For division, `idiv` divides the 128-bit value `rdx:rax` by the operand. Before calling `idiv`, we must set `rdx` properly — `cqo` sign-extends `rax` into `rdx:rax`, which is what we want for signed division.
+
+Comparisons produce 0 (false) or 1 (true):
+
+```c
+                case TOK_EQ:
+                    emit(cg, "    cmp rax, rcx");
+                    emit(cg, "    sete al");
+                    emit(cg, "    movzx rax, al");
+                    break;
+                case TOK_NEQ:
+                    emit(cg, "    cmp rax, rcx");
+                    emit(cg, "    setne al");
+                    emit(cg, "    movzx rax, al");
+                    break;
+                case TOK_LT:
+                    emit(cg, "    cmp rax, rcx");
+                    emit(cg, "    setl al");
+                    emit(cg, "    movzx rax, al");
+                    break;
+                case TOK_LTE:
+                    emit(cg, "    cmp rax, rcx");
+                    emit(cg, "    setle al");
+                    emit(cg, "    movzx rax, al");
+                    break;
+                case TOK_GT:
+                    emit(cg, "    cmp rax, rcx");
+                    emit(cg, "    setg al");
+                    emit(cg, "    movzx rax, al");
+                    break;
+                case TOK_GTE:
+                    emit(cg, "    cmp rax, rcx");
+                    emit(cg, "    setge al");
+                    emit(cg, "    movzx rax, al");
+                    break;
+                default:
+                    fprintf(stderr, "Error: unknown operator\n");
+                    exit(1);
+            }
+            break;
+        }
+```
+
+Here's how `sete` works: after `cmp rax, rcx`, the CPU sets internal flags. `sete al` sets `al` (the lowest byte of `rax`) to 1 if the previous comparison was equal, 0 otherwise. But we need a full 64-bit value in `rax`, not just one byte. `movzx rax, al` (move with zero-extend) fills the rest of `rax` with zeros, giving us a proper 0 or 1. The other comparison operators follow the same pattern with `setne` (not equal), `setl` (less than), `setle` (less or equal), `setg` (greater), and `setge` (greater or equal).
+
+Function calls have two cases: the built-in `print()` and user-defined functions:
+
+```c
+        case NODE_FN_CALL: {
+            if (strcmp(n->name, "print") == 0 && n->children_count == 1) {
+                gen_expr(cg, n->children[0], vm);
+                emit(cg, "    mov rdi, fmt_int");
+                emit(cg, "    mov rsi, rax");
+                emit(cg, "    xor rax, rax");
+                emit(cg, "    call _printf");
+            } else {
+                int nargs = n->children_count;
+                if (nargs > 6) {
+                    fprintf(stderr, "Error: max 6 arguments per function\n");
+                    exit(1);
+                }
+                for (int i = 0; i < nargs; i++) {
+                    gen_expr(cg, n->children[i], vm);
+                    emit(cg, "    push rax");
+                }
+                for (int i = nargs - 1; i >= 0; i--) {
+                    emit(cg, "    pop %s", arg_regs[i]);
+                }
+                emit(cg, "    sub rsp, 8");
+                emit(cg, "    call _%s", n->name);
+                emit(cg, "    add rsp, 8");
+            }
+            break;
+        }
+
+        default:
+            fprintf(stderr, "Error: cannot generate expression for node type %d\n", n->type);
+            exit(1);
+    }
+}
+```
+
+`print()` translates directly to a call to C's `printf` function. The System V AMD64 calling convention says the first integer argument goes in `rdi`, the second in `rsi`. We also set `rax = 0` before the call because `printf` uses `al` to know how many floating-point arguments were passed (we have none).
+
+For user-defined function calls, we evaluate all arguments, push results onto the stack, then pop them into argument registers in reverse order (because the stack is LIFO). The `sub rsp, 8` / `add rsp, 8` pair ensures the stack is 16-byte aligned before the call, which the calling convention requires. After the call, the return value is in `rax`.
+
+### Step 5: Generate Statements
+
+Statements don't produce values — they perform actions like storing variables, branching, or looping:
+
+```c
+static void gen_stmt(CodeGen *cg, Node *n, VarMap *vm) {
+    switch (n->type) {
+        case NODE_LET_STMT: {
+            cg->stack_depth += 8;
+            int offset = -cg->stack_depth;
+            varmap_add(vm, n->name, offset);
+            gen_expr(cg, n->left, vm);
+            emit(cg, "    mov [rbp%+d], rax", offset);
+            break;
+        }
+
+        case NODE_ASSIGN_STMT: {
+            int offset = varmap_get(vm, n->name);
+            gen_expr(cg, n->left, vm);
+            emit(cg, "    mov [rbp%+d], rax", offset);
+            break;
+        }
+
+        case NODE_PRINT_STMT: {
+            gen_expr(cg, n->left, vm);
+            emit(cg, "    mov rdi, fmt_int");
+            emit(cg, "    mov rsi, rax");
+            emit(cg, "    xor rax, rax");
+            emit(cg, "    call _printf");
+            break;
+        }
+```
+
+`NODE_LET_STMT` is where variables come to life. `stack_depth` tracks how many bytes we've used. Each variable gets 8 bytes (the size of a 64-bit integer). The first variable lives at `[rbp-8]`, the second at `[rbp-16]`, and so on. The `varmap_add` call records this mapping so we can find the variable later.
+
+Now control flow — if/else and while loops:
+
+```c
+        case NODE_IF_STMT: {
+            char *else_label = new_label(cg);
+            char *end_label = new_label(cg);
+
+            gen_expr(cg, n->left, vm);
+            emit(cg, "    cmp rax, 0");
+            emit(cg, "    je %s", else_label);
+
+            gen_block(cg, n->body, vm);
+
+            if (n->right) {
+                emit(cg, "    jmp %s", end_label);
+                emit(cg, "%s:", else_label);
+                gen_block(cg, n->right, vm);
+                emit(cg, "%s:", end_label);
+            } else {
+                emit(cg, "%s:", else_label);
+            }
+
+            free(else_label);
+            free(end_label);
+            break;
+        }
+
+        case NODE_WHILE_STMT: {
+            char *start_label = new_label(cg);
+            char *end_label = new_label(cg);
+
+            emit(cg, "%s:", start_label);
+            gen_expr(cg, n->left, vm);
+            emit(cg, "    cmp rax, 0");
+            emit(cg, "    je %s", end_label);
+
+            gen_block(cg, n->body, vm);
+            emit(cg, "    jmp %s", start_label);
+
+            emit(cg, "%s:", end_label);
+
+            free(start_label);
+            free(end_label);
+            break;
+        }
+
+        case NODE_RETURN_STMT: {
+            gen_expr(cg, n->left, vm);
+            emit(cg, "    mov rsp, rbp");
+            emit(cg, "    pop rbp");
+            emit(cg, "    ret");
+            break;
+        }
+
+        default:
+            fprintf(stderr, "Error: cannot generate statement for node type %d\n", n->type);
+            exit(1);
+    }
+}
+```
+
+The label generation is elegant. Each `if` or `while` gets unique labels (`.L0`, `.L1`, `.L2`, etc.) via `new_label`. The `free(else_label)` calls are important — `new_label` uses `strdup` which allocates memory, so we must free it to avoid leaks.
+
+The `return` statement tears down the stack frame with `mov rsp, rbp; pop rbp; ret`. This is the **function epilogue** — it undoes the prologue's `push rbp; mov rbp, rsp`, restores the caller's stack frame, and jumps back to wherever the function was called from.
+
+### Step 6: Generate Blocks and Functions
+
+A block is just a list of statements — generate each one in order:
+
+```c
+static void gen_block(CodeGen *cg, Node *n, VarMap *vm) {
+    for (int i = 0; i < n->children_count; i++) {
+        gen_stmt(cg, n->children[i], vm);
+    }
+}
+```
+
+And finally, the top-level function generation — this creates the assembly file structure and the function prologues/epilogues:
+
+```c
+void codegen_generate(CodeGen *cg, Program *prog) {
+    emit(cg, "    .section __TEXT,__text");
+    emit(cg, "    .globl _main");
+    emit(cg, "");
+    emit(cg, "    .section __DATA,__data");
+    emit(cg, "fmt_int:");
+    emit(cg, "    .asciz \"%%ld\\n\"");
+    emit(cg, "");
+    emit(cg, "    .section __TEXT,__text");
+
+    for (int i = 0; i < prog->fn_decls_count; i++) {
+        Node *fn = prog->fn_decls[i];
+        VarMap *vm = varmap_new();
+        cg->stack_depth = 0;
+
+        emit(cg, "_%s:", fn->name);
+        emit(cg, "    push rbp");
+        emit(cg, "    mov rbp, rsp");
+
+        for (int j = 0; j < fn->children_count; j++) {
+            cg->stack_depth += 8;
+            int offset = -cg->stack_depth;
+            varmap_add(vm, fn->children[j]->name, offset);
+            emit(cg, "    mov [rbp%+d], %s", offset, arg_regs[j]);
+        }
+
+        gen_block(cg, fn->body, vm);
+
+        emit(cg, "    mov rax, 0");
+        emit(cg, "    mov rsp, rbp");
+        emit(cg, "    pop rbp");
+        emit(cg, "    ret");
+        emit(cg, "");
+
+        varmap_free(vm);
+    }
+}
+```
+
+The function prologue/epilogue pattern is standard across virtually all compiled languages:
+
+**Prologue** (`push rbp; mov rbp, rsp`):
+1. Save the caller's base pointer on the stack
+2. Set our base pointer to the current stack position
+
+After the prologue, `rbp` points to the start of our function's stack frame. All local variables are at negative offsets from `rbp` (`[rbp-8]`, `[rbp-16]`, etc.).
+
+**Epilogue** (`mov rsp, rbp; pop rbp; ret`):
+1. Restore the stack pointer to the base pointer (effectively freeing all local variables)
+2. Pop the saved base pointer off the stack
+3. Return to the caller
+
+Parameters arrive in registers (`rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`) per the System V AMD64 calling convention. We copy them to stack slots immediately, so our code accesses parameters and local variables the exact same way — via `[rbp-offset]`. This unification is elegant and reduces complexity.
+
+### Step 7: Update `main.c` to Drive the Whole Pipeline
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include "lexer.h"
+#include "parser.h"
+#include "codegen.h"
+
+int main(int argc, char **argv) {
+    if (argc != 2) {
+        fprintf(stderr, "Usage: lotus <source-file>\n");
+        return 1;
+    }
+
+    // Step 1: Read source file
+    FILE *f = fopen(argv[1], "r");
+    if (!f) {
+        fprintf(stderr, "Error: cannot open file '%s'\n", argv[1]);
+        return 1;
+    }
+    fseek(f, 0, SEEK_END);
+    long size = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    char *source = malloc(size + 1);
+    fread(source, 1, size, f);
+    source[size] = '\0';
+    fclose(f);
+
+    // Step 2: Lex (text → tokens)
+    TokenList *tl = tokenize(source);
+
+    // Step 3: Parse (tokens → AST)
+    Program *prog = parse_program(tl);
+
+    // Step 4: Generate assembly (AST → x86-64 assembly)
+    FILE *out = fopen("output.s", "w");
+    if (!out) {
+        fprintf(stderr, "Error: cannot create output file\n");
+        return 1;
+    }
+
+    CodeGen *cg = codegen_new(out);
+    codegen_generate(cg, prog);
+    codegen_free(cg);
+    fclose(out);
+
+    // Step 5: Assemble and link (assembly → executable)
+    system("gcc output.s -o output");
+
+    printf("Compiled successfully! Run: ./output\n");
+
+    // Cleanup
+    program_free(prog);
+    token_list_free(tl);
+    free(source);
+    return 0;
+}
+```
+
+Update `build.sh`:
+
+```bash
+#!/bin/bash
+set -e
+gcc -Wall -Wextra -o lotus main.c lexer.c parser.c codegen.c
+```
+
+### Step 8: Test Your First Compilation!
+
+Create `tests/test_expr.lotus`:
+
+```
+fn main() {
+    let x = 10 + 20 * 3;
+    print(x);
+}
+```
+
+Now compile and run:
+
+```bash
+./build.sh
+./lotus tests/test_expr.lotus
+./output
+```
+
+Expected output: **`70`**
+
+Why 70 and not 90? Because `20 * 3 = 60` happens first (multiplication has higher precedence), then `10 + 60 = 70`. Your compiler correctly implements the order of operations!
+
+Want to see what the generated assembly looks like? It's in `output.s`:
+
+```bash
+cat output.s
+```
+
+You'll see something like:
+
+```asm
+    .section __TEXT,__text
+    .globl _main
+
+    .section __DATA,__data
+fmt_int:
+    .asciz "%ld\n"
+
+    .section __TEXT,__text
+_main:
+    push rbp
+    mov rbp, rsp
+    mov rax, 20
+    push rax
+    mov rax, 3
+    pop rcx
+    imul rax, rcx
+    push rax
+    mov rax, 10
+    pop rcx
+    add rax, rcx
+    mov [rbp-8], rax
+    mov rax, [rbp-8]
+    mov rdi, fmt_int
+    mov rsi, rax
+    xor rax, rax
+    call _printf
+    mov rax, 0
+    mov rsp, rbp
+    pop rbp
+    ret
+```
+
+That's real x86-64 assembly, generated by **your compiler**. Every line corresponds to a node in your AST. You can trace through it and see exactly how `10 + 20 * 3` becomes `70`.
+
+**Checkpoint**: Let that sink in. You just built a compiler. It reads source code, tokenizes it, parses it into a tree, and generates assembly that produces a correct, running executable. This is the same pipeline GCC, Clang, and every other compiler uses. The code is simpler, the language is smaller, but the fundamental architecture is identical.
+
+---
+
+## Complete Files for Phase 3
+
+### `codegen.h`
+
+```c
+#ifndef CODEGEN_H
+#define CODEGEN_H
+
+#include "parser.h"
+
+typedef struct {
+    FILE *out;
+    int label_count;
+    int stack_depth;
+} CodeGen;
+
+CodeGen *codegen_new(FILE *output);
+void codegen_generate(CodeGen *cg, Program *prog);
+void codegen_free(CodeGen *cg);
+
+#endif
+```
+
+### `codegen.c`
 
 ```c
 #include "codegen.h"
@@ -1873,6 +2917,8 @@ static void gen_expr(CodeGen *cg, Node *n, VarMap *vm);
 static void gen_stmt(CodeGen *cg, Node *n, VarMap *vm);
 static void gen_block(CodeGen *cg, Node *n, VarMap *vm);
 
+static const char *arg_regs[] = {"rdi", "rsi", "rdx", "rcx", "r8", "r9"};
+
 static void gen_expr(CodeGen *cg, Node *n, VarMap *vm) {
     switch (n->type) {
         case NODE_INT_LIT:
@@ -1944,7 +2990,6 @@ static void gen_expr(CodeGen *cg, Node *n, VarMap *vm) {
                 emit(cg, "    xor rax, rax");
                 emit(cg, "    call _printf");
             } else {
-                static const char *arg_regs[] = {"rdi", "rsi", "rdx", "rcx", "r8", "r9"};
                 int nargs = n->children_count;
                 if (nargs > 6) {
                     fprintf(stderr, "Error: max 6 arguments per function\n");
@@ -2052,8 +3097,6 @@ static void gen_block(CodeGen *cg, Node *n, VarMap *vm) {
     }
 }
 
-static const char *arg_regs[] = {"rdi", "rsi", "rdx", "rcx", "r8", "r9"};
-
 void codegen_generate(CodeGen *cg, Program *prog) {
     emit(cg, "    .section __TEXT,__text");
     emit(cg, "    .globl _main");
@@ -2093,430 +3136,7 @@ void codegen_generate(CodeGen *cg, Program *prog) {
 }
 ```
 
-That's the whole file. Now let's walk through it piece by piece so you understand every part.
-
-### Step 1: Includes and the Variable Map
-
-The variable map (`VarMap`) tracks which stack offset each variable lives at. When we declare `let x = 10;`, we need to remember that `x` is at `[rbp-8]` so we can find it later.
-
-```c
-#include "codegen.h"
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <stdarg.h>
-
-typedef struct {
-    char *name;      // The variable name, like "x" or "result"
-    int offset;      // Stack offset from rbp: -8, -16, -24, etc.
-} VarEntry;
-
-typedef struct {
-    VarEntry *entries;
-    int count;
-    int cap;
-} VarMap;
-
-static VarMap *varmap_new() {
-    VarMap *vm = malloc(sizeof(VarMap));
-    vm->entries = malloc(sizeof(VarEntry) * 16);
-    vm->count = 0;
-    vm->cap = 16;
-    return vm;
-}
-
-static void varmap_add(VarMap *vm, char *name, int offset) {
-    if (vm->count >= vm->cap) {
-        vm->cap *= 2;  // Grow the array when full
-        vm->entries = realloc(vm->entries, sizeof(VarEntry) * vm->cap);
-    }
-    vm->entries[vm->count].name = name;
-    vm->entries[vm->count].offset = offset;
-    vm->count++;
-}
-
-static int varmap_get(VarMap *vm, char *name) {
-    // Search backwards so inner scopes shadow outer ones
-    for (int i = vm->count - 1; i >= 0; i--) {
-        if (strcmp(vm->entries[i].name, name) == 0) {
-            return vm->entries[i].offset;
-        }
-    }
-    fprintf(stderr, "Error: undefined variable '%s'\n", name);
-    exit(1);
-}
-
-static void varmap_free(VarMap *vm) {
-    free(vm->entries);
-    free(vm);
-}
-```
-
-Why `varmap_get` searches backwards: if we have two variables with the same name (like in nested scopes), the most recent one should shadow the earlier one. Since we add variables in order, searching from the end finds the innermost first.
-
-This is a simple linear search — O(n) where n is the number of variables. A production compiler would use a hash table for O(1) lookup, but for our small functions, linear search is perfectly fast.
-
-### Step 2: The Code Generation Engine and Utilities
-
-```c
-CodeGen *codegen_new(FILE *output) {
-    CodeGen *cg = malloc(sizeof(CodeGen));
-    cg->out = output;
-    cg->label_count = 0;
-    cg->stack_depth = 0;
-    return cg;
-}
-
-void codegen_free(CodeGen *cg) {
-    free(cg);
-}
-
-// Generate a unique label like .L0, .L1, .L2, etc.
-static char *new_label(CodeGen *cg) {
-    char buf[32];
-    snprintf(buf, sizeof(buf), ".L%d", cg->label_count++);
-    return strdup(buf);
-}
-
-// Emit a line of assembly (supports printf-style formatting)
-static void emit(CodeGen *cg, const char *fmt, ...) {
-    va_list args;
-    va_start(args, fmt);
-    vfprintf(cg->out, fmt, args);
-    va_end(args);
-    fprintf(cg->out, "\n");
-}
-```
-
-The `emit` function is the heart of code generation. Instead of mixing string formatting with assembly logic, we write:
-
-```c
-emit(cg, "    mov rax, %ld", n->int_val);
-```
-
-...and `emit` handles the `fprintf` call and the newline. The `va_list` mechanism is how C handles variadic (variable-argument) functions — the same approach `printf` uses internally. We pass the format string and arguments straight through to `vfprintf`.
-
-`new_label` generates unique label names like `.L0`, `.L1`, `.L2`. These are used for if/else branches and while loop jumps. Each label is `strdup`'d (allocated on the heap), so we must `free` it when we're done.
-
-### Step 3: Expression Code Generation
-
-Every expression evaluation follows one rule: **the result goes in `rax`**. After `gen_expr` returns, `rax` always holds the value of the expression. This convention lets us compose expressions: `a + b` evaluates `a` into `rax`, saves it, evaluates `b` into `rax`, then adds them.
-
-```c
-// Forward declarations (these functions call each other)
-static void gen_expr(CodeGen *cg, Node *n, VarMap *vm);
-static void gen_stmt(CodeGen *cg, Node *n, VarMap *vm);
-static void gen_block(CodeGen *cg, Node *n, VarMap *vm);
-```
-
-First, the simplest cases — integer literals and variable references:
-
-```c
-static void gen_expr(CodeGen *cg, Node *n, VarMap *vm) {
-    switch (n->type) {
-        case NODE_INT_LIT:
-            emit(cg, "    mov rax, %ld", n->int_val);
-            break;
-
-        case NODE_IDENT: {
-            int offset = varmap_get(vm, n->name);
-            emit(cg, "    mov rax, [rbp%+d]", offset);
-            break;
-        }
-```
-
-`NODE_INT_LIT`: Just load the value into `rax`. `mov rax, 42` puts the number 42 in the register.
-
-`NODE_IDENT`: Look up the variable's stack offset (like `-8` or `-16`), then load from memory. `mov rax, [rbp-8]` reads 8 bytes starting at `rbp - 8` and puts them in `rax`. This is how variables work at the machine level — they're just memory locations relative to the base pointer.
-
-### Step 4: Binary Expressions — The Tricky Part
-
-```c
-        case NODE_BINARY_EXPR: {
-            gen_expr(cg, n->right, vm);    // Evaluate right operand first
-            emit(cg, "    push rax");      // Save right operand on stack
-            gen_expr(cg, n->left, vm);      // Evaluate left operand (result in rax)
-            emit(cg, "    pop rcx");       // Pop right operand into rcx
-```
-
-This push/pop pattern is **the key insight of expression code generation**. Here's why it's necessary:
-
-When we evaluate `a + b`, both `a` and `b` might be complex sub-expressions. Every call to `gen_expr` puts its result in `rax`. If we evaluate the left side first: `a` goes into `rax`. Then we evaluate `b` — but that overwrites `rax`! We've lost `a`'s value.
-
-The solution: evaluate the **right** side first, save it on the stack with `push rax`. Then evaluate the left side into `rax`. Then `pop rcx` to put the saved right side into `rcx`. Now `rax` holds the left operand and `rcx` holds the right operand, and we can add, subtract, multiply, or compare them.
-
-After the push/pop, we dispatch on the operator:
-
-```c
-            switch (n->op) {
-                case TOK_PLUS:
-                    emit(cg, "    add rax, rcx");    // rax = rax + rcx
-                    break;
-                case TOK_MINUS:
-                    emit(cg, "    sub rax, rcx");    // rax = rax - rcx
-                    break;
-                case TOK_STAR:
-                    emit(cg, "    imul rax, rcx");   // rax = rax * rcx
-                    break;
-                case TOK_SLASH:
-                    emit(cg, "    cqo");             // Sign-extend rax into rdx:rax
-                    emit(cg, "    idiv rcx");        // rax = rdx:rax / rcx
-                    break;
-```
-
-For division, `idiv` divides the 128-bit value `rdx:rax` by the operand. Before calling `idiv`, we must set `rdx` properly — `cqo` sign-extends `rax` into `rdx:rax`, which is what we want for signed division.
-
-### Step 5: Comparison Operators
-
-Comparisons produce 0 (false) or 1 (true). The `setX` instructions set a single byte based on the comparison result:
-
-```c
-                case TOK_EQ:
-                    emit(cg, "    cmp rax, rcx");   // Compare the two values
-                    emit(cg, "    sete al");          // Set al to 1 if equal, 0 if not
-                    emit(cg, "    movzx rax, al");   // Zero-extend byte to 64 bits
-                    break;
-                case TOK_NEQ:
-                    emit(cg, "    cmp rax, rcx");
-                    emit(cg, "    setne al");
-                    emit(cg, "    movzx rax, al");
-                    break;
-                case TOK_LT:
-                    emit(cg, "    cmp rax, rcx");
-                    emit(cg, "    setl al");
-                    emit(cg, "    movzx rax, al");
-                    break;
-```
-
-Here's how `sete` works: after `cmp rax, rcx`, the CPU sets internal flags. `sete al` sets `al` (the lowest byte of `rax`) to 1 if the previous comparison was equal, 0 otherwise. But we need a full 64-bit value in `rax`, not just one byte. `movzx rax, al` (move with zero-extend) fills the rest of `rax` with zeros, giving us a proper 0 or 1. The other comparison operators follow the same pattern with `setne` (not equal), `setl` (less than), `setle` (less or equal), `setg` (greater), and `setge` (greater or equal).
-
-### Step 6: Function Calls
-
-Function calls have two cases: the built-in `print()` and user-defined functions:
-
-```c
-        case NODE_FN_CALL: {
-            if (strcmp(n->name, "print") == 0 && n->children_count == 1) {
-                gen_expr(cg, n->children[0], vm);
-                emit(cg, "    mov rdi, fmt_int");  // First printf arg: format string
-                emit(cg, "    mov rsi, rax");      // Second printf arg: the value
-                emit(cg, "    xor rax, rax");       // 0 floating-point args (ABI requirement)
-                emit(cg, "    call _printf");
-            } else {
-```
-
-`print()` translates directly to a call to C's `printf` function. The System V AMD64 calling convention says the first integer argument goes in `rdi`, the second in `rsi`. We also set `rax = 0` before the call because `printf` uses `al` to know how many floating-point arguments were passed (we have none).
-
-For user-defined function calls, we need to pass arguments in registers per the calling convention:
-
-```c
-                static const char *arg_regs[] = {"rdi", "rsi", "rdx", "rcx", "r8", "r9"};
-                int nargs = n->children_count;
-                if (nargs > 6) {
-                    fprintf(stderr, "Error: max 6 arguments per function\n");
-                    exit(1);
-                }
-
-                // Evaluate all arguments, push results onto the stack
-                for (int i = 0; i < nargs; i++) {
-                    gen_expr(cg, n->children[i], vm);
-                    emit(cg, "    push rax");
-                }
-
-                // Pop into argument registers in reverse order (stack is LIFO)
-                for (int i = nargs - 1; i >= 0; i--) {
-                    emit(cg, "    pop %s", arg_regs[i]);
-                }
-
-                // Ensure 16-byte stack alignment before call
-                emit(cg, "    sub rsp, 8");
-                emit(cg, "    call _%s", n->name);
-                emit(cg, "    add rsp, 8");
-                // Return value is now in rax
-            }
-            break;
-        }
-```
-
-The push-then-pop-reverse pattern is how we move values from the stack into the argument registers. If we push arguments 1, 2, 3, the stack looks like `3, 2, 1` (3 on top). Popping in reverse gives us arg1 in `rdi`, arg2 in `rsi`, arg3 in `rdx` — exactly the right order.
-
-The `sub rsp, 8` / `add rsp, 8` pair ensures the stack is 16-byte aligned before the call, which the calling convention requires. After the call, the return value is in `rax`.
-
-### Step 7: Statement Code Generation
-
-Statements don't produce values — they perform actions like storing variables, branching, or looping:
-
-```c
-static void gen_stmt(CodeGen *cg, Node *n, VarMap *vm) {
-    switch (n->type) {
-        case NODE_LET_STMT: {
-            cg->stack_depth += 8;                    // Reserve 8 bytes on the stack
-            int offset = -cg->stack_depth;            // Negative offset from rbp
-            varmap_add(vm, n->name, offset);         // Remember where this variable lives
-            gen_expr(cg, n->left, vm);               // Evaluate the expression
-            emit(cg, "    mov [rbp%+d], rax", offset);  // Store result at the variable's slot
-            break;
-        }
-
-        case NODE_ASSIGN_STMT: {
-            int offset = varmap_get(vm, n->name);    // Find existing variable
-            gen_expr(cg, n->left, vm);               // Evaluate the new value
-            emit(cg, "    mov [rbp%+d], rax", offset);  // Overwrite the old value
-            break;
-        }
-
-        case NODE_PRINT_STMT: {
-            gen_expr(cg, n->left, vm);
-            emit(cg, "    mov rdi, fmt_int");
-            emit(cg, "    mov rsi, rax");
-            emit(cg, "    xor rax, rax");
-            emit(cg, "    call _printf");
-            break;
-        }
-```
-
-`NODE_LET_STMT` is where variables come to life. `stack_depth` tracks how many bytes we've used. Each variable gets 8 bytes (the size of a 64-bit integer). The first variable lives at `[rbp-8]`, the second at `[rbp-16]`, and so on. The `varmap_add` call records this mapping so we can find the variable later.
-
-### Step 8: Control Flow — If/Else and While Loops
-
-```c
-        case NODE_IF_STMT: {
-            char *else_label = new_label(cg);
-            char *end_label = new_label(cg);
-
-            gen_expr(cg, n->left, vm);          // Evaluate condition
-            emit(cg, "    cmp rax, 0");          // Is it false (0)?
-            emit(cg, "    je %s", else_label);   // If false, jump to else
-
-            gen_block(cg, n->body, vm);          // True branch
-
-            if (n->right) {                       // Is there an else branch?
-                emit(cg, "    jmp %s", end_label);  // Skip else block
-                emit(cg, "%s:", else_label);          // Else branch starts
-                gen_block(cg, n->right, vm);
-                emit(cg, "%s:", end_label);           // After if-else
-            } else {
-                emit(cg, "%s:", else_label);          // No else, just continue
-            }
-
-            free(else_label);
-            free(end_label);
-            break;
-        }
-
-        case NODE_WHILE_STMT: {
-            char *start_label = new_label(cg);
-            char *end_label = new_label(cg);
-
-            emit(cg, "%s:", start_label);           // Loop begins here
-            gen_expr(cg, n->left, vm);               // Evaluate condition
-            emit(cg, "    cmp rax, 0");
-            emit(cg, "    je %s", end_label);        // If false, exit loop
-
-            gen_block(cg, n->body, vm);               // Loop body
-            emit(cg, "    jmp %s", start_label);      // Jump back to condition
-
-            emit(cg, "%s:", end_label);                // After the loop
-
-            free(start_label);
-            free(end_label);
-            break;
-        }
-
-        case NODE_RETURN_STMT: {
-            gen_expr(cg, n->left, vm);         // Result goes in rax
-            emit(cg, "    mov rsp, rbp");       // Tear down the stack frame
-            emit(cg, "    pop rbp");            // Restore caller's base pointer
-            emit(cg, "    ret");                 // Return (rax has the value)
-            break;
-        }
-```
-
-The label generation is elegant. Each `if` or `while` gets unique labels (`.L0`, `.L1`, `.L2`, etc.) via `new_label`. The `free(else_label)` calls are important — `new_label` uses `strdup` which allocates memory, so we must free it to avoid leaks.
-
-The `return` statement tears down the stack frame with `mov rsp, rbp; pop rbp; ret`. This is the **function epilogue** — it undoes the prologue's `push rbp; mov rbp, rsp`, restores the caller's stack frame, and jumps back to wherever the function was called from.
-
-### Step 9: Block and Function Generation
-
-```c
-static void gen_block(CodeGen *cg, Node *n, VarMap *vm) {
-    for (int i = 0; i < n->children_count; i++) {
-        gen_stmt(cg, n->children[i], vm);
-    }
-}
-```
-
-A block is just a list of statements — generate each one in order. Simple.
-
-And finally, the top-level function generation — this creates the assembly file structure and the function prologues/epilogues:
-
-```c
-static const char *arg_regs[] = {"rdi", "rsi", "rdx", "rcx", "r8", "r9"};
-
-void codegen_generate(CodeGen *cg, Program *prog) {
-    // Assembly header: declare sections and the format string
-    emit(cg, "    .section __TEXT,__text");
-    emit(cg, "    .globl _main");
-    emit(cg, "");
-    emit(cg, "    .section __DATA,__data");
-    emit(cg, "fmt_int:");
-    emit(cg, "    .asciz \"%%ld\\n\"");
-    emit(cg, "");
-    emit(cg, "    .section __TEXT,__text");
-
-    // Generate code for each function
-    for (int i = 0; i < prog->fn_decls_count; i++) {
-        Node *fn = prog->fn_decls[i];
-
-        VarMap *vm = varmap_new();
-        cg->stack_depth = 0;
-
-        // Function label (underscore prefix for macOS)
-        emit(cg, "_%s:", fn->name);
-
-        // Function prologue: set up the stack frame
-        emit(cg, "    push rbp");        // Save caller's base pointer
-        emit(cg, "    mov rbp, rsp");    // Set our base pointer
-
-        // Copy function parameters from registers to stack
-        for (int j = 0; j < fn->children_count; j++) {
-            cg->stack_depth += 8;
-            int offset = -cg->stack_depth;
-            varmap_add(vm, fn->children[j]->name, offset);
-            emit(cg, "    mov [rbp%+d], %s", offset, arg_regs[j]);
-        }
-
-        // Generate code for the function body
-        gen_block(cg, fn->body, vm);
-
-        // Function epilogue: default return 0
-        emit(cg, "    mov rax, 0");       // Return value = 0
-        emit(cg, "    mov rsp, rbp");     // Restore stack pointer
-        emit(cg, "    pop rbp");           // Restore base pointer
-        emit(cg, "    ret");                // Return to caller
-        emit(cg, "");
-
-        varmap_free(vm);
-    }
-}
-```
-
-The function prologue/epilogue pattern is standard across virtually all compiled languages:
-
-**Prologue** (`push rbp; mov rbp, rsp`):
-1. Save the caller's base pointer on the stack
-2. Set our base pointer to the current stack position
-
-After the prologue, `rbp` points to the start of our function's stack frame. All local variables are at negative offsets from `rbp` (`[rbp-8]`, `[rbp-16]`, etc.).
-
-**Epilogue** (`mov rsp, rbp; pop rbp; ret`):
-1. Restore the stack pointer to the base pointer (effectively freeing all local variables)
-2. Pop the saved base pointer off the stack
-3. Return to the caller
-
-Parameters arrive in registers (`rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`) per the System V AMD64 calling convention. We copy them to stack slots immediately, so our code accesses parameters and local variables the exact same way — via `[rbp-offset]`. This unification is elegant and reduces complexity.
-
-## Updating main.c to Drive the Whole Pipeline
+### `main.c` (for Phase 3)
 
 ```c
 #include <stdio.h>
@@ -2531,7 +3151,6 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    // Step 1: Read source file
     FILE *f = fopen(argv[1], "r");
     if (!f) {
         fprintf(stderr, "Error: cannot open file '%s'\n", argv[1]);
@@ -2545,13 +3164,9 @@ int main(int argc, char **argv) {
     source[size] = '\0';
     fclose(f);
 
-    // Step 2: Lex (text → tokens)
     TokenList *tl = tokenize(source);
-
-    // Step 3: Parse (tokens → AST)
     Program *prog = parse_program(tl);
 
-    // Step 4: Generate assembly (AST → x86-64 assembly)
     FILE *out = fopen("output.s", "w");
     if (!out) {
         fprintf(stderr, "Error: cannot create output file\n");
@@ -2563,12 +3178,10 @@ int main(int argc, char **argv) {
     codegen_free(cg);
     fclose(out);
 
-    // Step 5: Assemble and link (assembly → executable)
     system("gcc output.s -o output");
 
     printf("Compiled successfully! Run: ./output\n");
 
-    // Cleanup
     program_free(prog);
     token_list_free(tl);
     free(source);
@@ -2576,81 +3189,13 @@ int main(int argc, char **argv) {
 }
 ```
 
-Update `build.sh`:
+### `build.sh` (for Phase 3)
 
 ```bash
 #!/bin/bash
 set -e
 gcc -Wall -Wextra -o lotus main.c lexer.c parser.c codegen.c
 ```
-
-## Testing — Your First Compilation!
-
-Create `tests/test_expr.lotus`:
-
-```
-fn main() {
-    let x = 10 + 20 * 3;
-    print(x);
-}
-```
-
-Now compile and run:
-
-```bash
-./build.sh
-./lotus tests/test_expr.lotus
-./output
-```
-
-Expected output: **`70`**
-
-Why 70 and not 90? Because `20 * 3 = 60` happens first (multiplication has higher precedence), then `10 + 60 = 70`. Your compiler correctly implements the order of operations!
-
-Want to see what the generated assembly looks like? It's in `output.s`:
-
-```bash
-cat output.s
-```
-
-You'll see something like:
-
-```asm
-    .section __TEXT,__text
-    .globl _main
-
-    .section __DATA,__data
-fmt_int:
-    .asciz "%ld\n"
-
-    .section __TEXT,__text
-_main:
-    push rbp
-    mov rbp, rsp
-    mov rax, 20
-    push rax
-    mov rax, 3
-    pop rcx
-    imul rax, rcx
-    push rax
-    mov rax, 10
-    pop rcx
-    add rax, rcx
-    mov [rbp-8], rax
-    mov rax, [rbp-8]
-    mov rdi, fmt_int
-    mov rsi, rax
-    xor rax, rax
-    call _printf
-    mov rax, 0
-    mov rsp, rbp
-    pop rbp
-    ret
-```
-
-That's real x86-64 assembly, generated by **your compiler**. Every line corresponds to a node in your AST. You can trace through it and see exactly how `10 + 20 * 3` becomes `70`.
-
-**Checkpoint**: Let that sink in. You just built a compiler. It reads source code, tokenizes it, parses it into a tree, and generates assembly that produces a correct, running executable. This is the same pipeline GCC, Clang, and every other compiler uses. The code is simpler, the language is smaller, but the fundamental architecture is identical.
 
 ---
 
@@ -2863,49 +3408,6 @@ When you call `add(3, 4)`:
 
 This is not just "how our compiler does it." This is **how all compiled languages work on x86-64 macOS and Linux.** Go, Rust, Swift, C++ — they all follow this same convention (with some variations for returning structs, floating-point values, etc.).
 
-## The Code Changes
-
-The parser already handles function parameters (we added that in Phase 2). The code generator already handles function calls for `print()`. We just need to extend `gen_expr` to handle arbitrary function calls, and `codegen_generate` to copy parameters from registers to stack slots.
-
-The key code generator changes were already included in the Phase 3 code above. Here's a recap of the important parts:
-
-**Function prologue** — copying parameters from registers to stack:
-
-```c
-for (int j = 0; j < fn->children_count; j++) {
-    cg->stack_depth += 8;
-    int offset = -cg->stack_depth;
-    varmap_add(vm, fn->children[j]->name, offset);
-    emit(cg, "    mov [rbp%+d], %s", offset, arg_regs[j]);
-}
-```
-
-This creates a stack slot for each parameter and copies the register value there. After this, parameters and local variables are accessed the exact same way — through `[rbp-offset]`. This unification is elegant.
-
-**Function calls** — pushing arguments in order, popping into registers in reverse:
-
-```c
-for (int i = 0; i < nargs; i++) {
-    gen_expr(cg, n->children[i], vm);
-    emit(cg, "    push rax");
-}
-for (int i = nargs - 1; i >= 0; i--) {
-    emit(cg, "    pop %s", arg_regs[i]);
-}
-```
-
-Why push then pop in reverse? Because the stack is Last-In-First-Out (LIFO). If we push arguments 1, 2, 3, the stack looks like `3, 2, 1` (3 on top). Popping three times gives us 3, 2, 1. But we need argument 1 in `rdi`, 2 in `rsi`, 3 in `rdx`. By popping in reverse order, argument 1 (which was pushed first and is at the bottom) goes into `rdi`, which is correct.
-
-**Stack alignment** — the `sub rsp, 8` / `add rsp, 8` pair around calls:
-
-```c
-emit(cg, "    sub rsp, 8");
-emit(cg, "    call _%s", n->name);
-emit(cg, "    add rsp, 8");
-```
-
-The System V AMD64 convention requires the stack to be 16-byte aligned before a `call`. Our compiler doesn't always guarantee this, so we add a padding of 8 bytes (`sub rsp, 8`) to ensure alignment, then restore it (`add rsp, 8`) after the call.
-
 ## Testing Functions
 
 Create `tests/test_functions.lotus`:
@@ -2948,8 +3450,7 @@ Let's trace through `add(double(3), 10)` to make sure this works:
 3. Push both values onto the stack as arguments to `add`:
    - Push `6` (result of `double(3)`)
    - Push `10`
-   - Wait, actually we evaluate args in order: `double(3)` first, then `10`...
-   - Push results in order, pop in reverse into `rdi` and `rsi`
+   - Pop in reverse into `rdi` and `rsi`
    - `rdi = 6`, `rsi = 10`
 4. Call `_add`:
    - `_add` computes `6 + 10 = 16`, result in `rax`
